@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build libmain.so + libSDL3.so for arm64-v8a with the NDK and drop them into jniLibs.
-#   tools/build_android_so.sh [GEN_DIR] [ninja-target...]     (run in mew-dev with the SDK at /sdk)
+#   tools/build_android_so.sh [GEN_DIR] [ninja-target...]     (build image, SDK at $ANDROID_SDK)
 # env: ANDROID_SDK (default /sdk), GUEST_OPT (default -O1), JOBS (default 12)
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

@@ -1,7 +1,8 @@
 #!/bin/sh
 # Link build/host/mewhost from the generated objects (gen0/ overrides gen/) and the runtime.
 set -e
-cd /w
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
 mkdir -p build/host/rt
 for f in runtime/src/*.c runtime/include/eh64.c host/main.c; do
   o=build/host/rt/$(basename $f .c).o
@@ -17,13 +18,12 @@ if [ -d build/xlate-host/lib ]; then
   fi
   XL="build/host/rt/glsl_xlate.oxx -Wl,--start-group $(ls build/xlate-host/lib/*.a | tr '\n' ' ') -Wl,--end-group -lstdc++"
 else
-  echo 'char *w64_glsl_to_essl(const char *s, int t, int v) { (void)s; (void)t; (void)v; return 0; }' > /tmp/xl_stub.c
-  clang -c /tmp/xl_stub.c -o build/host/rt/xl_stub.oxx
+  echo 'char *w64_glsl_to_essl(const char *s, int t, int v) { (void)s; (void)t; (void)v; return 0; }' > build/host/rt/xl_stub.c
+  clang -c build/host/rt/xl_stub.c -o build/host/rt/xl_stub.oxx
   XL=build/host/rt/xl_stub.oxx
 fi
 objs=""
 for o in build/host/gen/*.o; do b=$(basename $o); [ -f build/host/gen0/$b ] && continue; objs="$objs $o"; done
 for o in build/host/gen0/*.o; do objs="$objs $o"; done
-[ -f build/host/gen/recomp_funcs_0081.o ] || true
-clang -o build/host/mewhost build/host/rt/*.o $XL $objs -Lbuild/sdl3-host/install/lib -Wl,-rpath,/w/build/sdl3-host/install/lib -lSDL3 -lGL -lpthread -ldl -lm
+clang -o build/host/mewhost build/host/rt/*.o $XL $objs -Lbuild/sdl3-host/install/lib -Wl,-rpath,$ROOT/build/sdl3-host/install/lib -lSDL3 -lGL -lpthread -ldl -lm
 ls -la build/host/mewhost
