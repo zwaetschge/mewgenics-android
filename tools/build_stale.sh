@@ -9,5 +9,5 @@ for f in gen/recomp_funcs_*.c gen/recomp_dispatch.c gen/recomp_imports.c; do
   if grep -qx "$b" config/o0_units.txt 2>/dev/null; then o=build/host/gen0/$b.o; opt=-O0; else o=build/host/gen/$b.o; opt=-O1; fi
   if [ ! -f $o ] || [ $f -nt $o ]; then echo "$opt $f -> $o"; fi
 done > /tmp/todo.txt
-cat /tmp/todo.txt | xargs -P 14 -L 1 sh -c 'clang $0 '"$F"' -c $1 -o $3' 
+cat /tmp/todo.txt | xargs -P ${JOBS:-14} -L 1 sh -c 'clang $0 '"$F"' -c $1 -o $3' 
 echo "rebuilt $(wc -l < /tmp/todo.txt) units"

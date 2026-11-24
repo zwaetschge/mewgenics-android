@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 typedef struct { const char *name; w64_fn fn; } gl_thunk_t;
 extern const gl_thunk_t gl_thunks[];
@@ -213,6 +214,19 @@ static void SDL_GL_SwapWindow_(CPU *c)
             capture(w, p);
             g_last_shot_ns = now;
             w64_log("[shot] %s", p);
+        }
+    }
+    /* on-demand capture: create $W64_SHOT_DIR/req, get $W64_SHOT_DIR/req.ppm */
+    if (dir && (g_frames % 10) == 0) {
+        char rq[1024], out[1024];
+        snprintf(rq, sizeof rq, "%s/req", dir);
+        if (access(rq, F_OK) == 0) {
+            snprintf(out, sizeof out, "%s/req.ppm.tmp", dir);
+            capture(w, out);
+            char fin[1024];
+            snprintf(fin, sizeof fin, "%s/req.ppm", dir);
+            rename(out, fin);
+            unlink(rq);
         }
     }
     static uint64_t fps_t, fps_n;

@@ -36,6 +36,10 @@ k32_*.c (kernel32), w32_stubs.c (GUI DLLs), steam.c, sdl_bridge.c (+ generated s
 - Build: `sh tools/build_stale.sh && sh tools/hostlink.sh` (in mew-dev:2) → `build/host/mewhost`.
 - Run: `XVFB_SIZE=1280x720 tools/hostrun.sh <name> <secs> -e W64_SHOT_EVERY=10 [-e W64_GLES=1 -e W64_NO_S3TC=1]
   [-e W64_INPUT="120:click:90:466,…"]` → `work/<name>.log`, `work/shots/<name>/*.ppm`.
+- Live interactive session: run `build/host/mewhost` in a detached container with `W64_INJECT_FILE=<file>`
+  (append lines: `click x y`, `move x y`, `rclick x y`, `tap x y`, `tap2 x y`, `tdown/tmove/tup x y` = finger
+  drag, `down/up x y`, `key Name`) and `W64_SHOT_DIR=<dir>`; `touch <dir>/req` makes the next frame land in
+  `<dir>/req.ppm`. `W64_TOUCH=1` enables the Android touch filter on the host, `W64_EVLOG=1` logs mouse events.
 - Debug: gdb works in the container with `--cap-add=SYS_PTRACE --security-opt seccomp=unconfined`;
   host symbols are `L_<guest va>`; `c_->r14` is at offset 112 of the CPU struct.
 - The game's own log: `work/user/pref/Glaiel Games/Mewgenics/<steamid>/logs/debug.log`.
@@ -46,5 +50,6 @@ k32_*.c (kernel32), w32_stubs.c (GUI DLLs), steam.c, sdl_bridge.c (+ generated s
 - Game data on a test device: temporary nginx (`docker run -d --name mew-serve -p 18082:80 -v "<Mewgenics dir>":/usr/share/nginx/html:ro nginx:alpine`,
   stop it afterwards), `curl` into `/sdcard/Android/data/ch.plum.mewgenics/files/game/`.
 - Debug switches on a device: `setprop debug.mew.env "W64_TRACE=1;W64_GLCHECK=1"` (clear it afterwards);
+  input injection: `setprop debug.mew.inject "<n>:tap:x:y"` (new `<n>` per event; also tap2/key; clear it afterwards);
   runtime log also in `files/user/runtime.log`.
 - Test devices are shared with other sessions: check `adb_current_activity` / CPU load before taking focus.

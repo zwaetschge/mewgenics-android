@@ -37,6 +37,12 @@ public class Launcher extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // Relaunched from the home screen while the game runs further up the same task: show the game.
+        if (!isTaskRoot() && Intent.ACTION_MAIN.equals(getIntent().getAction())
+                && getIntent().hasCategory(Intent.CATEGORY_LAUNCHER)) {
+            finish();
+            return;
+        }
         gameDir(this).mkdirs();
         userDir(this).mkdirs();
         LinearLayout col = new LinearLayout(this);

@@ -13,6 +13,7 @@
 #include "sdl_bridge.h"
 #include <SDL3/SDL.h>
 #include <sys/stat.h>
+#include <math.h>
 #include <unistd.h>
 
 uint64_t w64_load_library(const char *name);
@@ -89,6 +90,31 @@ static void SDL_OpenAudioDeviceStream_(CPU *c)
     }
     if (!s) w64_log("[sdl] OpenAudioDeviceStream failed: %s", SDL_GetError());
     RET((uintptr_t)s);
+}
+
+/* Audio level probe: peak/RMS of what the game feeds its stream, logged every 10 s, so a
+ * device run shows real (non-silent) audio without anyone listening. */
+static void SDL_PutAudioStreamData_(CPU *c)
+{
+    SDL_AudioStream *s = AP(0);
+    const void *buf = AP(1);
+    int len = AI(2);
+    static uint64_t last_ns, frames;
+    static double sum2;
+    static float peak;
+    SDL_AudioSpec in;
+    if (buf && len > 0 && SDL_GetAudioStreamFormat(s, &in, NULL) && in.format == SDL_AUDIO_F32) {
+        const float *f = buf;
+        int n = len / 4;
+        for (int i = 0; i < n; i++) { float a = f[i] < 0 ? -f[i] : f[i]; if (a > peak) peak = a; sum2 += (double)f[i] * f[i]; }
+        frames += (uint64_t)n;
+    }
+    uint64_t now = SDL_GetTicksNS();
+    if (now - last_ns > 10000000000ull && frames) {
+        w64_log("[audio] level: peak %.3f rms %.4f over %llu samples", peak, frames ? sqrt(sum2 / (double)frames) : 0.0, (unsigned long long)frames);
+        last_ns = now; peak = 0; sum2 = 0; frames = 0;
+    }
+    RET(SDL_PutAudioStreamData(s, buf, len));
 }
 
 /* ------------------------------------------------------------------ shared objects */
@@ -183,17 +209,32 @@ static void SDL_GetDesktopDisplayMode_(CPU *c) { RET((uintptr_t)fix_mode(SDL_Get
  * back key becomes Escape (the game's pause menu). */
 #define TAP_MS 140
 static int g_touch = -1;
+/* Queue of synthesized events, each with a not-before time: a tap's press is held until the
+ * pointer has hovered its target for a while, and its release comes a few frames after the
+ * press, so the game sees hover -> press -> release in separate frames as with a mouse. */
+#define HOVER_NS   0ull         /* no hover delay: first tap on a tile previews, second confirms (the game's own behaviour) */
+#define PRESS_NS   (60ull * 1000000ull)
 static SDL_Event g_q[16];
+static uint64_t g_q_at[16];
 static int g_qn;
 static SDL_Event g_pending;
 static int g_has_pending, g_right, g_fingers, g_swallow_left_up;
-static uint64_t g_pending_ns;
-static void q_push(const SDL_Event *e) { if (g_qn < 16) g_q[g_qn++] = *e; }
+static uint64_t g_pending_ns, g_last_motion_ns, g_q_last_at;
+static void q_push_at(const SDL_Event *e, uint64_t at)
+{
+    if (g_qn >= 16) return;
+    if (at < g_q_last_at) at = g_q_last_at;          /* keep order */
+    g_q[g_qn] = *e; g_q_at[g_qn] = at; g_qn++; g_q_last_at = at;
+}
+static void q_push(const SDL_Event *e) { q_push_at(e, 0); }
 static int q_pop(SDL_Event *e)
 {
-    if (!g_qn) return 0;
+    if (!g_qn || SDL_GetTicksNS() < g_q_at[0]) return 0;
     *e = g_q[0];
-    memmove(g_q, g_q + 1, sizeof g_q[0] * (size_t)--g_qn);
+    memmove(g_q, g_q + 1, sizeof g_q[0] * (size_t)(g_qn - 1));
+    memmove(g_q_at, g_q_at + 1, sizeof g_q_at[0] * (size_t)(g_qn - 1));
+    g_qn--;
+    if (!g_qn) g_q_last_at = 0;
     if ((e->type == SDL_EVENT_MOUSE_BUTTON_DOWN || e->type == SDL_EVENT_MOUSE_BUTTON_UP) && e->button.which == SDL_TOUCH_MOUSEID) e->button.which = 1;
     return 1;
 }
@@ -248,8 +289,37 @@ static int touch_filter_inner(SDL_Event *e)
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (e->button.which == SDL_TOUCH_MOUSEID && e->button.button == SDL_BUTTON_LEFT) {
             if (g_swallow_left_up) { g_swallow_left_up = 0; return 0; }
-            if (g_has_pending) { q_push(&g_pending); g_has_pending = 0; q_push(e); return 0; }
+            uint64_t now = SDL_GetTicksNS();
+            if (g_has_pending) {
+                uint64_t at = g_last_motion_ns + HOVER_NS > now ? g_last_motion_ns + HOVER_NS : now;
+                q_push_at(&g_pending, at); g_has_pending = 0;
+                q_push_at(e, at + PRESS_NS);
+                return 0;
+            }
+            if (g_qn) { q_push_at(e, g_q_last_at + PRESS_NS); return 0; }   /* press still queued */
         }
+        return 1;
+    case SDL_EVENT_MOUSE_MOTION:
+        if (e->motion.which == SDL_TOUCH_MOUSEID) {
+            g_last_motion_ns = SDL_GetTicksNS();
+            if (g_has_pending) {
+                /* finger moving while its press is still held back: a drag. Release the press
+                 * first (at the touch-down point) once it moved clearly away, so the game sees
+                 * press -> motion -> release like a mouse drag; small jitter stays queued. */
+                int ww = 1280, wh = 720;
+                SDL_Window *w = SDL_GetWindowFromID(e->motion.windowID);
+                if (w) SDL_GetWindowSize(w, &ww, &wh);
+                float dx = e->motion.x - g_pending.button.x, dy = e->motion.y - g_pending.button.y;
+                float lim = (float)ww * 0.02f;
+                if (dx * dx + dy * dy > lim * lim) {
+                    q_push(&g_pending); g_has_pending = 0;
+                    q_push(e);
+                    return 0;
+                }
+                return 0;                       /* jitter before the press: drop */
+            }
+        }
+        if (g_qn) { q_push(e); return 0; }      /* keep motion behind queued presses */
         return 1;
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
@@ -260,6 +330,7 @@ static int touch_filter_inner(SDL_Event *e)
 }
 
 static uint64_t g_polls, g_events;
+uint64_t w64_frame_count(void);
 static void SDL_PollEvent_(CPU *c)
 {
     SDL_Event *e = AP(0), tmp;
@@ -274,7 +345,7 @@ static void SDL_PollEvent_(CPU *c)
     bool r = false;
     if (q_pop(e)) r = true;
     else if (g_has_pending && SDL_GetTicksNS() - g_pending_ns > (uint64_t)TAP_MS * 1000000ull) {
-        *e = g_pending; g_has_pending = 0; r = true;
+        *e = g_pending; g_has_pending = 0; r = true;      /* finger held: a press (drag) after TAP_MS */
         if (e->button.which == SDL_TOUCH_MOUSEID) e->button.which = 1;
     } else {
         while (SDL_PollEvent(e)) {
@@ -286,6 +357,17 @@ static void SDL_PollEvent_(CPU *c)
     if (r) {
         g_events++;
         if (w64_trace) w64_log("[ev] type %#x", e->type);
+        if (e->type >= SDL_EVENT_TERMINATING && e->type <= SDL_EVENT_DID_ENTER_FOREGROUND) w64_log("[ev] app lifecycle event %#x", e->type);
+        if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN && e->button.button == SDL_BUTTON_RIGHT) w64_log("[ev] right button down at %.0f,%.0f", e->button.x, e->button.y);
+        static int evlog = -1;
+        if (evlog < 0) evlog = getenv("W64_EVLOG") != NULL;
+        if (evlog && (e->type == SDL_EVENT_MOUSE_MOTION || e->type == SDL_EVENT_MOUSE_BUTTON_DOWN || e->type == SDL_EVENT_MOUSE_BUTTON_UP))
+            w64_log("[evlog] frame %llu t %.3f type %#x %.0f,%.0f btn %d",
+                    (unsigned long long)w64_frame_count(), SDL_GetTicksNS() / 1e9, e->type,
+                    e->type == SDL_EVENT_MOUSE_MOTION ? e->motion.x : e->button.x,
+                    e->type == SDL_EVENT_MOUSE_MOTION ? e->motion.y : e->button.y,
+                    e->type == SDL_EVENT_MOUSE_MOTION ? 0 : e->button.button);
+        if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_ESCAPE) w64_log("[ev] escape key");
     }
     if (g_polls == 1) w64_log("[ev] first SDL_PollEvent (touch mapping %s)", g_touch ? "on" : "off");
     RET(r);
@@ -525,6 +607,7 @@ static const w64_export_t sdl_exports[] = {
     { "w64sdl.dll", "SDL_DYNAPI_entry", SDL_DYNAPI_entry_ },
     { "w64sdl.dll", "SDL_RunApp", SDL_RunApp_ },
     { "w64sdl.dll", "SDL_OpenAudioDeviceStream", SDL_OpenAudioDeviceStream_ },
+    { "w64sdl.dll", "SDL_PutAudioStreamData", SDL_PutAudioStreamData_ },
     { "w64sdl.dll", "SDL_LoadObject", SDL_LoadObject_ },
     { "w64sdl.dll", "SDL_LoadFunction", SDL_LoadFunction_ },
     { "w64sdl.dll", "SDL_UnloadObject", SDL_UnloadObject_ },

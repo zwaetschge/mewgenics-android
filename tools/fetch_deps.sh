@@ -1,7 +1,8 @@
 #!/bin/sh
 # Fetch the third-party sources the build uses into third_party/ (not committed).
 # pcrecomp comes from the owner's recomp toolchain (as in the AC/BGE ports); apply
-# tools/patches/pcrecomp-lift64-mewgenics.patch to it.
+# tools/patches/pcrecomp-lift64-mewgenics.patch and pcrecomp-generate64-mewgenics.patch to it
+# (git apply inside third_party/pcrecomp).
 set -e
 cd "$(dirname "$0")/../third_party"
 mkdir -p dl stb miniz
