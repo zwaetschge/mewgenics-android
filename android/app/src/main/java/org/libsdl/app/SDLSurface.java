@@ -116,6 +116,8 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
 
         mWidth = width;
         mHeight = height;
+        sViewToSurfaceX = getWidth() > 0 ? (float) width / (float) getWidth() : 1.0f;
+        sViewToSurfaceY = getHeight() > 0 ? (float) height / (float) getHeight() : 1.0f;
         int nDeviceWidth = width;
         int nDeviceHeight = height;
         float density = 1.0f;
@@ -214,21 +216,40 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
         return SDLActivity.handleKeyEvent(v, keyCode, event, null);
     }
 
+    // Mewgenics port: the surface may have a fixed (smaller) buffer size than the view
+    // (SurfaceHolder.setFixedSize, scaled up by the compositor). MotionEvents are in view
+    // coordinates, so touches are normalized by the view size and absolute mouse/pen positions
+    // are converted to surface pixels.
+    static float sViewToSurfaceX = 1.0f, sViewToSurfaceY = 1.0f;
+    static float toSurfaceX(float x) { return x * sViewToSurfaceX; }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (w > 0 && h > 0 && mWidth > 1 && mHeight > 1) {
+            sViewToSurfaceX = mWidth / (float) w;
+            sViewToSurfaceY = mHeight / (float) h;
+        }
+    }
+    static float toSurfaceY(float y) { return y * sViewToSurfaceY; }
+
     private float getNormalizedX(float x)
     {
-        if (mWidth <= 1) {
+        float w = getWidth() > 1 ? getWidth() : mWidth;
+        if (w <= 1) {
             return 0.5f;
         } else {
-            return (x / (mWidth - 1));
+            return (x / (w - 1));
         }
     }
 
     private float getNormalizedY(float y)
     {
-        if (mHeight <= 1) {
+        float h = getHeight() > 1 ? getHeight() : mHeight;
+        if (h <= 1) {
             return 0.5f;
         } else {
-            return (y / (mHeight - 1));
+            return (y / (h - 1));
         }
     }
 
@@ -259,12 +280,13 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
                 x = motionListener.getEventX(event, i);
                 y = motionListener.getEventY(event, i);
                 relative = motionListener.inRelativeMode();
+                if (!relative) { x = toSurfaceX(x); y = toSurfaceY(y); }
 
                 SDLActivity.onNativeMouse(buttonState, action, x, y, relative);
             } else if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) {
                 pointerId = event.getPointerId(i);
-                x = event.getX(i);
-                y = event.getY(i);
+                x = toSurfaceX(event.getX(i));
+                y = toSurfaceY(event.getY(i));
                 p = event.getPressure(i);
                 if (p > 1.0f) {
                     // may be larger than 1.0f on some devices

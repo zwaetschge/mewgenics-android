@@ -689,6 +689,7 @@ class SDLGenericMotionListener_API14 implements View.OnGenericMotionListener {
                     case MotionEvent.ACTION_HOVER_MOVE:
                         x = getEventX(event, i);
                         y = getEventY(event, i);
+                        if (!checkRelativeEvent(event)) { x = SDLSurface.toSurfaceX(x); y = SDLSurface.toSurfaceY(y); }
 
                         SDLActivity.onNativeMouse(0, action, x, y, checkRelativeEvent(event));
                         consumed = true;
@@ -702,8 +703,8 @@ class SDLGenericMotionListener_API14 implements View.OnGenericMotionListener {
                     case MotionEvent.ACTION_HOVER_ENTER:
                     case MotionEvent.ACTION_HOVER_MOVE:
                     case MotionEvent.ACTION_HOVER_EXIT:
-                        x = event.getX(i);
-                        y = event.getY(i);
+                        x = SDLSurface.toSurfaceX(event.getX(i));
+                        y = SDLSurface.toSurfaceY(event.getY(i));
                         float p = event.getPressure(i);
                         if (p > 1.0f) {
                             // may be larger than 1.0f on some devices

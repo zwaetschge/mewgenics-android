@@ -233,6 +233,8 @@ static void SDL_GL_SwapWindow_(CPU *c)
     fps_n++;
     if (!fps_t) fps_t = now;
     if (now - fps_t >= 5000000000ull) { w64_log("[fps] %.1f (frame %llu)", fps_n * 1e9 / (double)(now - fps_t), (unsigned long long)g_frames); fps_t = now; fps_n = 0; }
+    { void w64_slotstat_report(uint64_t); static uint64_t f0; if (g_frames - f0 >= 300) { w64_slotstat_report(g_frames - f0); f0 = g_frames; } }
+    { void w64_apply_render_size(SDL_Window *); if ((g_frames % 60) == 1) w64_apply_render_size(w); }
     w64_input_tick(w, g_frames, (double)(now - g_t0) / 1e9);
     RET(SDL_GL_SwapWindow(w));
 }

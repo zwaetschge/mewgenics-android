@@ -15,6 +15,9 @@
 #include <sys/stat.h>
 #include <math.h>
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <android/native_window.h>
+#endif
 
 uint64_t w64_load_library(const char *name);
 uint64_t w64_get_proc(uint64_t h, const char *name);
@@ -166,12 +169,38 @@ static int force_fullscreen(void)
     return getenv("W64_FULLSCREEN") != NULL;
 #endif
 }
+/* Reduced render size on Android (W64_RENDER_SIZE from MewActivity, which also fixed the
+ * SurfaceView size so the compositor scales it up): SDL resets the buffer geometry to the
+ * window size whenever it (re)creates the EGL surface, so it is set again here - after the
+ * window is created and, checked every 60 frames, after a surface was recreated (resume). */
+void w64_apply_render_size(SDL_Window *w)
+{
+#ifdef __ANDROID__
+    static int rw = -1, rh;
+    if (rw < 0) { const char *rs = getenv("W64_RENDER_SIZE"); rw = 0; if (rs && sscanf(rs, "%dx%d", &rw, &rh) != 2) rw = 0; }
+    if (rw <= 0 || !w) return;
+    ANativeWindow *nw = (ANativeWindow *)SDL_GetPointerProperty(SDL_GetWindowProperties(w), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, NULL);
+    if (!nw) return;
+    /* ANativeWindow_getWidth reports the SurfaceView's fixed size even while SDL's (0, 0)
+     * geometry makes EGL allocate display-sized buffers, so apply once per native window */
+    static ANativeWindow *done;
+    if (nw == done) return;
+    done = nw;
+    int cw = ANativeWindow_getWidth(nw), ch = ANativeWindow_getHeight(nw);
+    int r = ANativeWindow_setBuffersGeometry(nw, rw, rh, 0);
+    w64_log("[sdl] surface buffers %dx%d -> %dx%d (%d)", cw, ch, rw, rh, r);
+#else
+    (void)w;
+#endif
+}
+
 static void SDL_CreateWindow_(CPU *c)
 {
     SDL_WindowFlags fl = (SDL_WindowFlags)A(3);
     if (force_fullscreen()) fl |= SDL_WINDOW_FULLSCREEN;
     SDL_Window *w = SDL_CreateWindow(AS(0), AI(1), AI(2), fl);
     w64_log("[sdl] CreateWindow %dx%d flags %#llx -> %p", AI(1), AI(2), (unsigned long long)fl, (void *)w);
+    w64_apply_render_size(w);
     RET((uintptr_t)w);
 }
 static void SDL_SetWindowFullscreen_(CPU *c)
@@ -190,6 +219,12 @@ static const SDL_DisplayMode *fix_mode(const SDL_DisplayMode *m, int k)
 {
     if (!m) return NULL;
     t_mode[k] = *m;
+    /* Android with a reduced render surface (MewActivity sets W64_RENDER_SIZE): the display
+     * "is" that size for the game, like the window it gets */
+    static int rw = -1, rh;
+    if (rw < 0) { const char *rs = getenv("W64_RENDER_SIZE"); rw = 0; if (rs && sscanf(rs, "%dx%d", &rw, &rh) != 2) rw = 0;
+                  if (rw) w64_log("[sdl] render size %dx%d (display %dx%d)", rw, rh, m->w, m->h); }
+    if (rw > 0) { t_mode[k].w = rw; t_mode[k].h = rh; t_mode[k].pixel_density = 1.0f; }
     if (t_mode[k].refresh_rate != 60.0f) {
         static int once;
         if (!once++) w64_log("[sdl] display refresh %.2f Hz reported to the game as 60 Hz", m->refresh_rate);
@@ -312,8 +347,11 @@ static int touch_filter_inner(SDL_Event *e)
                 float dx = e->motion.x - g_pending.button.x, dy = e->motion.y - g_pending.button.y;
                 float lim = (float)ww * 0.02f;
                 if (dx * dx + dy * dy > lim * lim) {
-                    q_push(&g_pending); g_has_pending = 0;
-                    q_push(e);
+                    /* the press goes out now, the first drag motion one frame later: the game
+                     * picks up what is under the pointer in the frame of the press */
+                    uint64_t now = SDL_GetTicksNS();
+                    q_push_at(&g_pending, now); g_has_pending = 0;
+                    q_push_at(e, now + 4000000ull);
                     return 0;
                 }
                 return 0;                       /* jitter before the press: drop */
@@ -331,6 +369,29 @@ static int touch_filter_inner(SDL_Event *e)
 
 static uint64_t g_polls, g_events;
 uint64_t w64_frame_count(void);
+
+/* With touch, SDL's own mouse state runs ahead of the events the game has received (presses
+ * are held back and reordered above). The game also polls SDL_GetMouseState, so it gets the
+ * position and buttons of the mouse events it was actually given. */
+static int g_mtrack;
+static float g_mx, g_my;
+static SDL_MouseButtonFlags g_mbtn;
+static void track_mouse(const SDL_Event *e)
+{
+    switch (e->type) {
+    case SDL_EVENT_MOUSE_MOTION: g_mx = e->motion.x; g_my = e->motion.y; g_mtrack = 1; break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: g_mx = e->button.x; g_my = e->button.y; g_mbtn |= SDL_BUTTON_MASK(e->button.button); g_mtrack = 1; break;
+    case SDL_EVENT_MOUSE_BUTTON_UP: g_mx = e->button.x; g_my = e->button.y; g_mbtn &= ~SDL_BUTTON_MASK(e->button.button); g_mtrack = 1; break;
+    }
+}
+static void SDL_GetMouseState_(CPU *c)
+{
+    float *x = AP(0), *y = AP(1);
+    if (!g_touch || !g_mtrack) RET(SDL_GetMouseState(x, y));
+    if (x) *x = g_mx;
+    if (y) *y = g_my;
+    RET(g_mbtn);
+}
 static void SDL_PollEvent_(CPU *c)
 {
     SDL_Event *e = AP(0), tmp;
@@ -356,6 +417,7 @@ static void SDL_PollEvent_(CPU *c)
     g_polls++;
     if (r) {
         g_events++;
+        if (g_touch) track_mouse(e);
         if (w64_trace) w64_log("[ev] type %#x", e->type);
         if (e->type >= SDL_EVENT_TERMINATING && e->type <= SDL_EVENT_DID_ENTER_FOREGROUND) w64_log("[ev] app lifecycle event %#x", e->type);
         if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN && e->button.button == SDL_BUTTON_RIGHT) w64_log("[ev] right button down at %.0f,%.0f", e->button.x, e->button.y);
@@ -616,6 +678,7 @@ static const w64_export_t sdl_exports[] = {
     { "w64sdl.dll", "SDL_IOFromFile", SDL_IOFromFile_ },
     { "w64sdl.dll", "SDL_GetPlatform", SDL_GetPlatform_ },
     { "w64sdl.dll", "SDL_PollEvent", SDL_PollEvent_ },
+    { "w64sdl.dll", "SDL_GetMouseState", SDL_GetMouseState_ },
     { "w64sdl.dll", "SDL_CreateWindow", SDL_CreateWindow_ },
     { "w64sdl.dll", "SDL_SetWindowFullscreen", SDL_SetWindowFullscreen_ },
     { "w64sdl.dll", "SDL_GetCurrentDisplayMode", SDL_GetCurrentDisplayMode_ },

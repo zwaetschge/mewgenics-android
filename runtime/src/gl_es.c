@@ -454,7 +454,32 @@ static void es_glTexParameteri(CPU *c)
     RETV();
 }
 
+/* W64_GLSTAT=1: glCopyTexSubImage2D calls and copied pixels per frame (5 s averages) */
+uint64_t w64_frame_count(void);
+static void es_glCopyTexSubImage2D(CPU *c)
+{
+    HOST(p, "glCopyTexSubImage2D", void (*)(uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t));
+    static int stat = -1;
+    if (stat < 0) stat = getenv("W64_GLSTAT") != NULL;
+    int32_t w = AI(6), h = AI(7);
+    if (stat) {
+        static uint64_t n, px, f0, maxw, maxh;
+        uint64_t f = w64_frame_count();
+        if (!f0) f0 = f;
+        n++; px += (uint64_t)w * (uint64_t)h;
+        if ((uint64_t)w * h > maxw * maxh) { maxw = (uint64_t)w; maxh = (uint64_t)h; }
+        if (f - f0 >= 300) {
+            w64_log("[glstat] glCopyTexSubImage2D %.1f calls/frame, %.2f Mpx/frame, largest %llux%llu",
+                    (double)n / (double)(f - f0), (double)px / 1e6 / (double)(f - f0), (unsigned long long)maxw, (unsigned long long)maxh);
+            n = px = maxw = maxh = 0; f0 = f;
+        }
+    }
+    p(AU(0), AI(1), AI(2), AI(3), AI(4), AI(5), w, h);
+    RETV();
+}
+
 static const w64_export_t es_exports[] = {
+    { "OPENGL32.dll", "glCopyTexSubImage2D", es_glCopyTexSubImage2D },
     { "OPENGL32.dll", "glCreateShader", es_glCreateShader },
     { "OPENGL32.dll", "glPolygonMode", es_glPolygonMode },
     { "OPENGL32.dll", "glPointSize", es_glPointSize },

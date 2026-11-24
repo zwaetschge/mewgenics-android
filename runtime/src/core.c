@@ -229,7 +229,7 @@ static __thread uint64_t t_cur_slot;
 /* thread registry for the watchdog (W64_WATCH=<seconds>) */
 typedef struct { CPU *c; uint8_t *teb; volatile int64_t slot; uint64_t tid; } treg_t;
 static treg_t g_threads[256];
-static int g_nthreads;
+static int g_nthreads, g_live_threads;
 static __thread treg_t *t_reg;
 const char *w64_current_hostfn(void) { return g_slots[t_cur_slot].name ? g_slots[t_cur_slot].name : "?"; }
 static void unimpl_import(CPU *c)
@@ -284,12 +284,39 @@ static void (*ht_lookup(uint64_t va))(CPU *)
     return NULL;
 }
 
+/* W64_GLSTAT=1: calls per import/host function, reported per frame from SDL_GL_SwapWindow */
+static uint32_t *g_slot_calls;
+static int g_slot_stat = -1;
+void w64_slotstat_report(uint64_t frames)
+{
+    if (!g_slot_calls || !frames) return;
+    int top[16] = { 0 }; uint32_t topn[16] = { 0 };
+    for (int i = 0; i < (int)W64_SENT_SLOTS; i++) {
+        uint32_t n = g_slot_calls[i];
+        if (!n) continue;
+        for (int k = 0; k < 16; k++)
+            if (n > topn[k]) {
+                memmove(&top[k + 1], &top[k], (15 - k) * sizeof top[0]); memmove(&topn[k + 1], &topn[k], (15 - k) * sizeof topn[0]);
+                top[k] = i; topn[k] = n; break;
+            }
+    }
+    char buf[1024]; size_t o = 0;
+    for (int k = 0; k < 16 && topn[k]; k++)
+        o += (size_t)snprintf(buf + o, sizeof buf - o, " %s=%.1f", g_slots[top[k]].name ? g_slots[top[k]].name : "?", (double)topn[k] / (double)frames);
+    w64_log("[glstat] calls/frame:%s", buf);
+    memset(g_slot_calls, 0, W64_SENT_SLOTS * sizeof *g_slot_calls);
+}
+
 void dispatch(CPU *c, uint64_t target)
 {
     uint64_t k = target - HLE_BASE;
     if (k < (uint64_t)W64_SENT_SLOTS * HLE_STRIDE) {
         uint64_t i = k / HLE_STRIDE;
         slot_t *s = &g_slots[i];
+        if (g_slot_stat) {
+            if (g_slot_stat < 0) { g_slot_stat = getenv("W64_GLSTAT") != NULL; if (g_slot_stat) g_slot_calls = calloc(W64_SENT_SLOTS, sizeof *g_slot_calls); }
+            if (g_slot_calls) __atomic_fetch_add(&g_slot_calls[i], 1, __ATOMIC_RELAXED);
+        }
         if (w64_trace && i < HLE_COUNT) w64_log("[imp] %s", s->name);
         t_cur_slot = i;
         if (!s->fn) unimpl_import(c);
@@ -411,7 +438,11 @@ void w64_thread_attach(CPU *c)
     c->mxcsr = 0x1F80;
     t_cpu = c;
     pthread_mutex_lock(&g_slot_mu);
-    if (g_nthreads < 256) { t_reg = &g_threads[g_nthreads++]; t_reg->c = c; t_reg->teb = teb; t_reg->slot = -1; t_reg->tid = tid; }
+    t_reg = NULL;
+    for (int i = 0; i < g_nthreads && !t_reg; i++) if (!g_threads[i].c) t_reg = &g_threads[i];   /* entry of an exited thread */
+    if (!t_reg && g_nthreads < 256) t_reg = &g_threads[g_nthreads++];
+    if (t_reg) { t_reg->c = c; t_reg->teb = teb; t_reg->slot = -1; t_reg->tid = tid; }
+    g_live_threads++;
     pthread_mutex_unlock(&g_slot_mu);
 }
 
@@ -423,6 +454,33 @@ CPU *w64_cpu(void)
         run_tls_callbacks(c, 2 /* DLL_THREAD_ATTACH */);
     }
     return t_cpu;
+}
+
+/* Undo w64_thread_attach when a guest thread ends (CreateThread / thread pool work): guest stack,
+ * TEB (+ TLS expansion slots), implicit TLS block and the CPU struct. The game starts short-lived
+ * threads all the time; keeping them would grow memory for as long as the game runs. */
+void w64_thread_detach(void)
+{
+    CPU *c = t_cpu;
+    uint8_t *teb = w64_teb;
+    if (!c || !teb) return;
+    pthread_mutex_lock(&g_slot_mu);
+    if (t_reg) { t_reg->c = NULL; t_reg->teb = NULL; t_reg->slot = -1; t_reg->tid = 0; }
+    g_live_threads--;
+    pthread_mutex_unlock(&g_slot_mu);
+    t_reg = NULL;
+    uint64_t hi, lo, tlsp, ex;
+    memcpy(&hi, teb + TEB_STACK_BASE, 8);
+    memcpy(&lo, teb + TEB_STACK_LIMIT, 8);
+    memcpy(&tlsp, teb + TEB_TLS_PTR, 8);
+    memcpy(&ex, teb + TEB_TLS_EXP, 8);
+    if (tlsp) { uint64_t *arr = (uint64_t *)(uintptr_t)tlsp; free((void *)(uintptr_t)arr[0]); free(arr); }
+    if (ex) free((void *)(uintptr_t)ex);
+    w64_teb = NULL;
+    t_cpu = NULL;
+    munmap((void *)(uintptr_t)lo, (size_t)(hi - lo));
+    free(teb);
+    free(c);
 }
 
 uint64_t w64_thread_id(void) { return w64_teb ? rd64((uint64_t)(uintptr_t)w64_teb + TEB_TID) : 0; }
@@ -575,10 +633,12 @@ static void *watchdog(void *arg)
     for (;;) {
         sleep((unsigned)secs);
         { void w64_live_dump(void); if (getenv("W64_ALLOCLOG")) w64_live_dump(); }
-        w64_log("[watch] ---- %d threads ----", g_nthreads);
+        pthread_mutex_lock(&g_slot_mu);
+        w64_log("[watch] ---- %d threads ----", g_live_threads);
         for (int i = 0; i < g_nthreads; i++) {
             treg_t *t = &g_threads[i];
             CPU *c = t->c;
+            if (!c) continue;
             char buf[512];
             size_t o = 0;
             uint64_t base = rd64((uint64_t)(uintptr_t)t->teb + TEB_STACK_BASE);
@@ -593,6 +653,7 @@ static void *watchdog(void *arg)
             w64_log("[watch] tid %#llx rip %#llx in %s |%s", (unsigned long long)t->tid, (unsigned long long)c->rip,
                     t->slot >= 0 ? (g_slots[t->slot].name ? g_slots[t->slot].name : "?") : "-", buf);
         }
+        pthread_mutex_unlock(&g_slot_mu);
     }
     return NULL;
 }
@@ -619,31 +680,45 @@ static void prof_add(uint64_t f)
 }
 static void *profiler(void *arg)
 {
+    /* every 20 s: top guest functions and host imports (by name) of that window, per mille of
+     * the samples of all threads; idle waits inside imports count too, so read them as "where
+     * the threads are", not only "what burns CPU" */
     (void)arg;
     uint64_t last = w64_now_ns(), total = 0;
     for (;;) {
         usleep(1000);
+        pthread_mutex_lock(&g_slot_mu);
         for (int i = 0; i < g_nthreads; i++) {
             treg_t *t = &g_threads[i];
-            if (t->slot >= 0) continue;                 /* inside an import: not guest code */
+            if (!t->c) continue;
+            int64_t sl = t->slot;
+            if (sl >= 0) { prof_add(HLE_SENTINEL(sl)); total++; continue; }   /* inside an import */
             uint64_t rip = t->c->rip;
             if (!rip) continue;
             prof_add(func_of(rip)); total++;
         }
+        pthread_mutex_unlock(&g_slot_mu);
         if (w64_now_ns() - last > 20000000000ull) {
             last = w64_now_ns();
-            uint64_t top[15] = { 0 }, topn[15] = { 0 };
+            uint64_t top[20] = { 0 }, topn[20] = { 0 };
             for (int h = 0; h < PROF_N; h++) {
                 if (!g_prof[h].va) continue;
-                for (int k = 0; k < 15; k++)
+                for (int k = 0; k < 20; k++)
                     if (g_prof[h].n > topn[k]) {
-                        memmove(&top[k + 1], &top[k], (14 - k) * 8); memmove(&topn[k + 1], &topn[k], (14 - k) * 8);
+                        memmove(&top[k + 1], &top[k], (19 - k) * 8); memmove(&topn[k + 1], &topn[k], (19 - k) * 8);
                         top[k] = g_prof[h].va; topn[k] = g_prof[h].n; break;
                     }
             }
-            w64_log("[prof] %llu samples", (unsigned long long)total);
-            for (int k = 0; k < 15 && top[k]; k++)
-                w64_log("[prof] %5.1f%% %#llx", 100.0 * (double)topn[k] / (double)(total ? total : 1), (unsigned long long)top[k]);
+            w64_log("[prof] %llu samples (%d threads live, %d registry entries)", (unsigned long long)total, g_live_threads, g_nthreads);
+            for (int k = 0; k < 20 && top[k]; k++) {
+                uint64_t va = top[k];
+                const char *nm = NULL;
+                if (va >= HLE_SENTINEL(0) && va < HLE_SENTINEL(W64_SENT_SLOTS)) nm = g_slots[(va - HLE_SENTINEL(0)) / 8].name;
+                w64_log("[prof] %5.1f%% %#llx %s", 100.0 * (double)topn[k] / (double)(total ? total : 1),
+                        (unsigned long long)va, nm ? nm : "");
+            }
+            memset(g_prof, 0, sizeof g_prof);
+            total = 0;
         }
     }
     return NULL;

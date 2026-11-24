@@ -78,6 +78,7 @@ extern uint64_t w64_image_base, w64_image_size, w64_entry;
 int  w64_load(const char *exe_path);
 int  w64_run_entry(void);
 void w64_thread_attach(CPU *c);      /* TEB + TLS for the calling host thread */
+void w64_thread_detach(void);        /* free them again when a guest thread ends */
 
 /* ---- logging ---- */
 extern int w64_trace;                /* W64_TRACE: 1 = imports, 2 = + SDL/GL */

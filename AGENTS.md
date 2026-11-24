@@ -52,4 +52,8 @@ k32_*.c (kernel32), w32_stubs.c (GUI DLLs), steam.c, sdl_bridge.c (+ generated s
 - Debug switches on a device: `setprop debug.mew.env "W64_TRACE=1;W64_GLCHECK=1"` (clear it afterwards);
   input injection: `setprop debug.mew.inject "<n>:tap:x:y"` (new `<n>` per event; also tap2/key; clear it afterwards);
   runtime log also in `files/user/runtime.log`.
+- Render size: MewActivity limits the surface to 1920 px wide (W64_RENDER_SIZE for the runtime) unless the
+  launcher option "Volle Bildschirmauflösung" is set; `MewActivity` is not exported, start it through the launcher.
+- Profiling: `W64_PROF=1` (top guest functions + imports per 20 s window), `W64_GLSTAT=1` (import calls per
+  frame, glCopyTexSubImage2D volume) in `debug.mew.env`.
 - Test devices are shared with other sessions: check `adb_current_activity` / CPU load before taking focus.

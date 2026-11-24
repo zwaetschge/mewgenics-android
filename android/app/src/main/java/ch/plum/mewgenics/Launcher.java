@@ -13,6 +13,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -24,6 +25,8 @@ import java.util.Locale;
 /** Start screen: where the game data is, importing it, and starting the game. */
 public class Launcher extends Activity {
     private static final int PICK_FOLDER = 1;
+    static final String PREFS = "mewgenics";
+    static final String PREF_FULL_RES = "full_res";
     private TextView status;
     private ProgressBar bar;
     private Button play, importBtn;
@@ -84,6 +87,15 @@ public class Launcher extends Activity {
         row.addView(play);
         row.addView(importBtn);
         col.addView(row);
+
+        CheckBox fullRes = new CheckBox(this);
+        fullRes.setText("Volle Bildschirmauflösung (schärfer, aber langsamer; sonst max. " + MewActivity.RENDER_MAX + " px Breite)");
+        fullRes.setTextColor(Color.rgb(230, 230, 235));
+        fullRes.setPadding(dp(4), dp(12), 0, 0);
+        fullRes.setChecked(getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_FULL_RES, false));
+        fullRes.setOnCheckedChangeListener((v, on) ->
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_FULL_RES, on).apply());
+        col.addView(fullRes);
 
         TextView help = new TextView(this);
         help.setTextColor(Color.rgb(160, 150, 170));

@@ -686,11 +686,14 @@ static void *thread_main(void *arg)
         t->exit_code = (uint32_t)r;
     }
     fls_run_callbacks(c);
+    w64_thread_detach();
     pthread_mutex_lock(&g_wmu);
     t->obj->exited = 1;
     t->obj->code = t->exit_code;
     pthread_cond_broadcast(&g_wcv);
     pthread_mutex_unlock(&g_wmu);
+    t_thr = NULL;
+    free(t);
     return NULL;
 }
 
@@ -796,6 +799,8 @@ static void *tp_main(void *arg)
     tpw_t *w = arg;
     CPU *c = w64_cpu();
     w64_call(c, w->cb, 3, 0ull, w->ctx, (uint64_t)(uintptr_t)w);
+    fls_run_callbacks(c);
+    w64_thread_detach();
     pthread_mutex_lock(&w->m); w->pending--; pthread_cond_broadcast(&w->cv); pthread_mutex_unlock(&w->m);
     return NULL;
 }
