@@ -8,9 +8,10 @@ No Wine/Box64/emulator. Status/evidence ledger: `port/RECOMP_STATUS.md`.
 ## Source and legal boundary
 - `ref/Mewgenics.exe` SHA-256 4127cd6a792ae528bca6f65a8873dd61789591937d87656c2b586a5e30eb77ea (gitignored).
 - Data: `resources.gpak` 5.1 GB, read at run time from the device, never in the APK/repo. On Plum Hub the
-  user's own copy (`Mewgenics.exe`, `resources.gpak`) is attached to the **private** app as companion files
+  user's own copy (`Mewgenics.exe`, `resources.gpak`) is attached to the app as companion files
   (app_assets, targetPath `/sdcard/Android/obb/ch.plum.mewgenics/`); the launcher runs from the imported copy
-  (`files/game`) or else from the app's OBB folder. Never make these public.
+  (`files/game`) or else from the app's OBB folder. The Hub app's visibility is the owner's choice (friends):
+  publish updates with `visibility: friends`, never reset it to private.
 - Never commit game files, `gen/`, `build/`, `work/`, `.so` or APKs.
 
 ## Target facts
