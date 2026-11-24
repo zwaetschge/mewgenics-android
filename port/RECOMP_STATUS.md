@@ -1,0 +1,42 @@
+# Mewgenics (Steam, Win64) → Android (arm64) — static recompilation status
+
+Evidence ledger. "Verified" means executed and observed; host-verified and device-verified kept apart.
+
+## Target (static inspection)
+| Item | Evidence |
+|---|---|
+| Main module | `Mewgenics.exe` PE32+ x86-64, 22,019,072 bytes, SHA-256 `4127cd6a…0eb77ea`, MSVC static CRT, image base 0x140000000 |
+| Engine | Glaiel engine (SWF renderer), SDL 3.2.12 statically linked **with dynapi**, OpenGL 3.2 core (GLSL 150) via GLEW-style loader, miniz, stb_dxt |
+| Data | `resources.gpak` 5.1 GB (19,979 entries: u32 count, {u16 len, name, u32 size}…, data back to back) |
+| Imports | 456 (KERNEL32 211, USER32 138, GDI32 24, OPENGL32 27, steam_api64 7, …) — most belong to SDL's Win32 backend, which never runs |
+
+## Route
+pcrecomp `generate64` lift (56,154 functions, 0 lift errors) → own post passes (direct calls, shadow CPU) →
+own Win64 runtime (`runtime/src`): loader at the preferred base (identity memory), TEB/PEB/TLS, kernel32,
+Win32 GUI stubs, Steam fakes. SDL boundary: `SDL3_DYNAMIC_API=w64sdl.dll` makes the game's SDL fill its
+dynapi jump table from our `SDL_DYNAPI_entry`: 1232 slots → host SDL3 (1062 generated thunks, ~60 by hand).
+GL: 3293 generated thunks from Khronos gl.xml; on GLES hosts GLSL 150 → ESSL 3.10 via glslang + SPIRV-Cross,
+DXT → RGBA8 decode when S3TC is missing, ES blit/caps/format fixes (`gl_es.c`).
+
+## Milestones
+| Milestone | State |
+|---|---|
+| M1 lift | **verified** 2026-11-24: 56,154 functions, 141 TUs; lifter fixes: 128-bit div, bswap r32, pmuludq, sqrtpd, cvt(t)pd2dq, rcr/rcl, tzcnt/lzcnt, cmpxchg8/16, LOCK RMW + xchg as host atomics, pause as barrier |
+| M2 host boots | **verified** (Linux, Xvfb, Mesa llvmpipe): CRT start-up, SDL via dynapi, Steam fake, GL 3.2 core, loading, intro cut-scene, **main menu**, Play → save slots → new game intro dialogue |
+| M2b host GLES path | **verified** (Mesa EGL, OpenGL ES 3.2, S3TC disabled): main menu renders through translated shaders (48/48) and DXT→RGBA8 decode |
+| M3 Android boots | **verified on device** 2026-11-24: Galaxy Tab S8 Ultra (Adreno 730, ES 3.2, Android 16), APK 0.1.0: loading ~25 s, intro, main menu (50–80 fps), fullscreen |
+| M4 interactive | **verified on device**: touch (tap = left click), Play → save slot → story dialogue → cat choice → world map "The Path" → first battle (~100 fps); save file written (`saves/steamcampaign02.sav`) |
+| M5 memory | **verified on device**: full quality needs ~4.7 GB of guest heap; Samsung's Heimdall kills foreground apps above 4 GB anonymous memory. Low-memory profile (forced settings `texture_scale_big 0.5`, `curve_resolution 2.5`, `soundeffect_cache_size_mb 64`, `antialias 0`) + memfd arena for blocks >= 64 KB: native heap 2.7 GB, ~1 GB shared memory, no kill through the first battle |
+| Open | two-finger tap → right click and back → Escape verified on the host only; audio running (AAudio callback) but not listened to; long sessions, suspend/resume and other devices untested |
+
+## Fixes found on the way
+- Device only: a bit reader reads a few bytes past its buffer (benign on Windows, guard page on Android) → 64-byte tail slack on heap blocks >= 1 KB.
+- Device only: S3TC missing on Adreno → DXT5 atlases decoded to RGBA8 on upload (bcdec); MSAA resolve blit with offset rejected by ES → two-step resolve.
+- Display refresh rate: the game's fixed update rate = refresh rate. Xvfb reports 0 Hz → no updates (frozen
+  dark screen); phones report 90/120 Hz. The guest always sees 60 Hz (`SDL_GetCurrent/DesktopDisplayMode`).
+- Performance counter: guest sees a Windows-shaped 10 MHz counter from process start (host ns since boot overflowed
+  `counter * 1000000 / freq`).
+- Spin locks hung: `xchg mem` / `lock` RMW were lifted as plain load/store (and hoisted out of the loop).
+- Speed: shadow CPU (per-function local register copy, flags not written back at calls/ret) shrank code 40 %;
+  host replacements for miniz `tinfl_decompress` and the stb_dxt DXT5 image compressor took the bitmap atlas
+  generation (1815 bitmaps) from 322 s to well under a minute on the host.
