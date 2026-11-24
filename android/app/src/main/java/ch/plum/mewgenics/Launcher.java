@@ -33,7 +33,18 @@ public class Launcher extends Activity {
     private GameImporter importer;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
-    static File gameDir(Activity a) { return new File(a.getExternalFilesDir(null), "game"); }
+    /** Where the game data is imported to (Launcher import, USB copy). */
+    static File importDir(Activity a) { return new File(a.getExternalFilesDir(null), "game"); }
+    /** Where Plum Hub's store puts the app's companion files (its OBB folder). */
+    static File obbDir(Activity a) { return a.getObbDir(); }
+    /** The game data the game runs from: the imported copy, else the Plum Hub download. */
+    static File gameDir(Activity a) {
+        File imp = importDir(a);
+        if (GameImporter.installed(imp)) return imp;
+        File obb = obbDir(a);
+        if (obb != null && GameImporter.installed(obb)) return obb;
+        return imp;
+    }
     static File userDir(Activity a) { return new File(a.getExternalFilesDir(null), "user"); }
 
     private int dp(int v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
@@ -46,7 +57,7 @@ public class Launcher extends Activity {
             finish();
             return;
         }
-        gameDir(this).mkdirs();
+        importDir(this).mkdirs();
         userDir(this).mkdirs();
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -102,8 +113,10 @@ public class Launcher extends Activity {
         help.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         help.setPadding(0, dp(20), 0, 0);
         help.setText("Benötigt werden Mewgenics.exe und resources.gpak (etwa 5,1 GB) aus deiner eigenen Steam-Installation. "
-                + "Entweder über „Spieldaten importieren“ den Mewgenics-Ordner wählen, oder beide Dateien per USB nach\n"
-                + gameDir(this).getAbsolutePath() + "\nkopieren.\n\nSpielstände: " + userDir(this).getAbsolutePath());
+                + "Entweder über „Spieldaten importieren“ den Mewgenics-Ordner wählen, beide Dateien per USB nach\n"
+                + importDir(this).getAbsolutePath() + "\nkopieren, oder die Zusatzdateien in Plum Hub laden (landen in\n"
+                + (obbDir(this) != null ? obbDir(this).getAbsolutePath() : "Android/obb/ch.plum.mewgenics")
+                + ").\n\nSpielstände: " + userDir(this).getAbsolutePath());
         col.addView(help);
 
         ScrollView sv = new ScrollView(this);
@@ -114,12 +127,18 @@ public class Launcher extends Activity {
         refresh();
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        if (play != null && importer == null) refresh();   // e.g. after Plum Hub downloaded the data
+    }
+
     private void refresh() {
         boolean ok = GameImporter.installed(gameDir(this));
         play.setEnabled(ok);
         if (ok) {
             File g = new File(gameDir(this), "resources.gpak");
-            status.setText(String.format(Locale.ROOT, "Spieldaten gefunden (resources.gpak %.2f GB).", g.length() / 1e9));
+            status.setText(String.format(Locale.ROOT, "Spieldaten gefunden (resources.gpak %.2f GB, %s).", g.length() / 1e9,
+                    gameDir(this).equals(importDir(this)) ? "importiert" : "von Plum Hub"));
         } else {
             status.setText("Noch keine Spieldaten. Bitte importieren.");
         }
@@ -141,7 +160,7 @@ public class Launcher extends Activity {
         play.setEnabled(false);
         importBtn.setEnabled(false);
         bar.setVisibility(View.VISIBLE);
-        importer = new GameImporter(getContentResolver(), gameDir(this), (file, done, total, bps) -> ui.post(() -> {
+        importer = new GameImporter(getContentResolver(), importDir(this), (file, done, total, bps) -> ui.post(() -> {
             bar.setProgress(total > 0 ? (int) (done * 1000 / total) : 0);
             status.setText(String.format(Locale.ROOT, "Kopiere %s … %.2f / %.2f GB%s", file, done / 1e9, total / 1e9,
                     bps > 0 ? String.format(Locale.ROOT, " (%.0f MB/s)", bps / 1e6) : ""));
@@ -149,6 +168,7 @@ public class Launcher extends Activity {
         new Thread(() -> {
             GameImporter.Result r = importer.importTree(tree);
             ui.post(() -> {
+                importer = null;
                 bar.setVisibility(View.GONE);
                 importBtn.setEnabled(true);
                 refresh();

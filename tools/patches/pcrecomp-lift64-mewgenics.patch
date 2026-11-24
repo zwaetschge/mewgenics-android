@@ -1,5 +1,5 @@
 diff --git a/tools/lift/lift64_cpu.py b/tools/lift/lift64_cpu.py
-index 7bbe9ab..d0c1637 100644
+index 7bbe9ab..1913bb8 100644
 --- a/tools/lift/lift64_cpu.py
 +++ b/tools/lift/lift64_cpu.py
 @@ -183,7 +183,7 @@ SSE64_EXTRA = (
@@ -80,7 +80,22 @@ index 7bbe9ab..d0c1637 100644
  
          # An F3/F2 prefix is only a REP on a string instruction. On anything
          # else it is a hint, and the one that matters is `repz ret` (F3 C3) -
-@@ -1141,6 +1186,11 @@ class Lifter:
+@@ -1025,6 +1070,14 @@ class Lifter:
+         def sz0():
+             return ops[0].size
+ 
++        # x87 control bookkeeping (Mewgenics: the CRT's setjmp/longjmp save and
++        # restore the control word next to MXCSR). No x87 arithmetic runs, so like
++        # stmxcsr/ldmxcsr above: report the x64 default control word, ignore loads.
++        if m in ('fnstcw', 'fstcw') and ops and ops[0].type == X86_OP_MEM:
++            return [self.wr(insn, ops[0], '0x027F')]
++        if m in ('fldcw', 'fnclex', 'fclex', 'fninit', 'finit', 'fwait', 'wait'):
++            return ['/* %s: x87 control state not modelled */' % m]
++
+         # x87 and MMX are not modelled - see the module docstring. Caught here
+         # so they cannot fall through into a same-named integer handler.
+         if m[0] == 'f' and m not in ('fs',):
+@@ -1141,6 +1194,11 @@ class Lifter:
              fn = {'shl': 'op_shl', 'sal': 'op_shl', 'shr': 'op_shr', 'sar': 'op_sar'}[m]
              return [self.dst_write(insn, d, '%s(c, %s, %s, %d)'
                                     % (fn, self._read_dst(insn, d), cnt, d.size))]
@@ -92,7 +107,7 @@ index 7bbe9ab..d0c1637 100644
          if m in ('rol', 'ror'):
              d = ops[0]
              cnt = self.src(insn, ops[1]) if len(ops) > 1 else '1'
-@@ -1164,6 +1214,10 @@ class Lifter:
+@@ -1164,6 +1222,10 @@ class Lifter:
              return [self.dst_write(insn, d, '%s(c, %s, %s, %d)'
                                     % (fn, self._read_dst(insn, d),
                                        self.src(insn, s), d.size))]
@@ -103,7 +118,7 @@ index 7bbe9ab..d0c1637 100644
          if m in ('bsf', 'bsr'):
              d, s = two()
              fn = 'op_' + m
-@@ -1197,12 +1251,29 @@ class Lifter:
+@@ -1197,12 +1259,29 @@ class Lifter:
  
          if m == 'xchg':
              d, s = two()
@@ -133,7 +148,7 @@ index 7bbe9ab..d0c1637 100644
          if m in ('xadd', 'cmpxchg') and sz0() in (4, 8):
              d, s = two()
              sz = sz0()
-@@ -1247,6 +1318,12 @@ class Lifter:
+@@ -1247,6 +1326,12 @@ class Lifter:
              return ['SET8H(c->rax, (uint8_t)((c->sf<<7)|(c->zf<<6)|(c->af<<4)'
                      '|(c->pf<<2)|2|c->cf));']
  
@@ -146,7 +161,7 @@ index 7bbe9ab..d0c1637 100644
          # ---- multiply / divide ----
          if m == 'mul':
              s = ops[0]
-@@ -1314,14 +1391,18 @@ class Lifter:
+@@ -1314,14 +1399,18 @@ class Lifter:
                  # after setting rdx to the sign extension of rax (cqo) or to
                  # zero, so the 64/64 form below is what actually runs. A genuine
                  # 128-bit numerator would need __int128 and is caught, not guessed.
@@ -172,7 +187,7 @@ index 7bbe9ab..d0c1637 100644
              if sz == 4:
                  if sg:
                      return ['{ int64_t _n=(int64_t)(((uint64_t)R32(c->rdx)<<32)|R32(c->rax));'
-@@ -1435,7 +1516,7 @@ class Lifter:
+@@ -1435,7 +1524,7 @@ class Lifter:
                      % (extra, t.imm)]
  
          # ---- no-ops and flag fiddling ----
