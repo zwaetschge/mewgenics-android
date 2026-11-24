@@ -126,9 +126,12 @@ static void es_glDisable(CPU *c)
 }
 
 /* ---------------------------------------------------------------- S3TC fallback */
-/* Mobile GPUs rarely expose S3TC. The game compresses its texture atlases to DXT5 itself;
- * without driver support those textures are stored as RGBA8 and the blocks are decoded on
- * upload. */
+/* The game compresses its texture atlases to DXT5 itself and creates them the desktop way:
+ * glTexImage3D with a compressed internal format and no data, then glCompressedTexSubImage3D.
+ * OpenGL ES does not allow compressed formats in glTexImage*, so even on drivers that expose
+ * S3TC (Adreno 840 in the Galaxy Z Fold8) the atlas gets no storage and the battle floor and
+ * scenery are missing. On ES the textures are therefore always stored as RGBA8 and the blocks
+ * decoded on upload (verified on Adreno 730 and 840). W64_S3TC=1 tries the driver's S3TC. */
 static int g_s3tc = -1;
 static int has_s3tc(void)
 {
@@ -142,8 +145,10 @@ static int has_s3tc(void)
         const char *e = gs(0x1F03, (uint32_t)i);
         if (e && (!strcmp(e, "GL_EXT_texture_compression_s3tc") || !strcmp(e, "GL_NV_texture_compression_s3tc"))) g_s3tc = 1;
     }
-    if (getenv("W64_NO_S3TC")) g_s3tc = 0;
-    w64_log("[gl-es] S3TC %s", g_s3tc ? "supported by the driver" : "not supported: DXT textures decoded to RGBA8");
+    int drv = g_s3tc;
+    if (!getenv("W64_S3TC") || getenv("W64_NO_S3TC")) g_s3tc = 0;
+    w64_log("[gl-es] S3TC %s by the driver; DXT textures %s", drv ? "supported" : "not supported",
+            g_s3tc ? "passed through (W64_S3TC)" : "decoded to RGBA8");
     return g_s3tc;
 }
 static int is_dxt(uint32_t f) { return (f >= 0x83F0 && f <= 0x83F3) || (f >= 0x8C4C && f <= 0x8C4F); }
