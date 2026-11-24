@@ -138,8 +138,14 @@ static void poll_inject(double secs)
 {
 #ifdef __ANDROID__
     static char last[PROP_VALUE_MAX];
+    static int primed;
     char v[PROP_VALUE_MAX] = "";
     __system_property_get("debug.mew.inject", v);
+    if (!primed) {                      /* a value left over from an earlier run is not a new event */
+        primed = 1;
+        snprintf(last, sizeof last, "%s", v);
+        return;
+    }
     if (!v[0] || !strcmp(v, last)) return;
     snprintf(last, sizeof last, "%s", v);
     const char *c = strchr(v, ':');
