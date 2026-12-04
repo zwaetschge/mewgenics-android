@@ -8,6 +8,7 @@
  */
 #include "w64.h"
 #include <pthread.h>
+#include <strings.h>
 
 const char *w64_current_hostfn(void);
 
@@ -89,11 +90,23 @@ static const w64_export_t named[] = {
 /* every remaining import of these DLLs -> quiet0 */
 static const char *stub_dlls[] = { "USER32.dll", "GDI32.dll", "IMM32.dll", "SHELL32.dll", "ole32.dll", "OLEAUT32.dll",
                                    "ADVAPI32.dll", "SETUPAPI.dll", "VERSION.dll", NULL };
+
+w64_fn w64_find_stub_dll(const char *dll)
+{
+    if (!dll) return NULL;
+    for (int d = 0; stub_dlls[d]; d++)
+        if (!strcasecmp(dll, stub_dlls[d])) return quiet0;
+    return NULL;
+}
+
+#ifndef W64_LAZY_JIT
 static w64_export_t g_stubs[600];
+#endif
 
 __attribute__((constructor)) static void w32_stubs_init(void)
 {
     w64_register(named);
+#ifndef W64_LAZY_JIT
     int k = 0;
     for (uint32_t i = 0; i < HLE_COUNT && k < 599; i++) {
         const hle_import_t *im = &recomp_imports[i];
@@ -102,4 +115,5 @@ __attribute__((constructor)) static void w32_stubs_init(void)
     }
     g_stubs[k].name = NULL;
     w64_register(g_stubs);
+#endif
 }

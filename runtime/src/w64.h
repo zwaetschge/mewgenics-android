@@ -12,7 +12,13 @@
  */
 #pragma once
 #include "cpu64.h"
+#ifdef W64_LAZY_JIT
+#define HLE_BASE   0xE5E30000ull
+#define HLE_STRIDE 8
+#define HLE_SENTINEL(i) (HLE_BASE + (uint64_t)(i) * HLE_STRIDE)
+#else
 #include "recomp_dispatch.h"
+#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,6 +69,10 @@ w64_fn w64_find(const char *dll, const char *name);          /* dll may be NULL 
 /* Sentinel guest address for a host function (allocated once per fn). */
 uint64_t w64_hostfn(const char *name, w64_fn fn);
 uint64_t w64_hostfn_named(const char *dll, const char *name); /* 0 if not implemented */
+uint32_t w64_import_slot(const char *dll, const char *name);
+void     w64_for_each_override(void (*cb)(uint64_t va));
+int      w64_has_override(uint64_t va);
+w64_fn   w64_find_stub_dll(const char *dll);
 const char *w64_hostfn_name(uint64_t va);
 
 #define W64_SENT_SLOTS 0x10000u                 /* imports + dynamic host functions */

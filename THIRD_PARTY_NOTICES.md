@@ -21,6 +21,8 @@
 | [miniz](https://github.com/richgel999/miniz) | 3.0.2 | MIT |
 | [stb_dxt](https://github.com/nothings/stb) | 6b5799b | MIT or public domain |
 | [bcdec](https://github.com/iOrange/bcdec) | 80859ed | MIT or Unlicense |
+| [iced-x86](https://github.com/icedland/iced) (`jit/`, Lazy JIT mode) | 1.22.0 | MIT |
+| [Cranelift](https://github.com/bytecodealliance/wasmtime) (`cranelift-codegen`, `cranelift-frontend`, `jit/`, Lazy JIT mode) | 0.138.0 | Apache-2.0 WITH LLVM-exception |
 
 The full license texts ship with each fetched source tree in `third_party/`.
 

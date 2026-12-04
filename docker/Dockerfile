@@ -14,6 +14,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 RUN pip3 install --no-cache-dir --break-system-packages capstone==5.0.9 pefile==2024.8.26
 
+# Rust toolchain + aarch64-linux-android target for the clean-room Cranelift JIT (jit/)
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable \
+ && /opt/cargo/bin/rustup target add aarch64-linux-android
+
 ARG ANDROID=1
 ENV ANDROID_SDK=/sdk ANDROID_HOME=/sdk
 RUN if [ "$ANDROID" = 1 ]; then \
@@ -24,5 +29,5 @@ RUN if [ "$ANDROID" = 1 ]; then \
       /sdk/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0" \
         "ndk;27.3.13750724" "cmake;3.31.6" "platform-tools" >/dev/null; \
     fi
-ENV PATH=/sdk/platform-tools:$PATH
+ENV PATH=/opt/cargo/bin:/sdk/platform-tools:$PATH
 WORKDIR /w

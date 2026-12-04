@@ -4,6 +4,7 @@ gen/
 gen.new/
 gen.old/
 build/
+jit/target/
 work/
 out/
 *.exe
