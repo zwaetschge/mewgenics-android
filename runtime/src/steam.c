@@ -84,8 +84,14 @@ static void method(CPU *c)
         else if (k == 18) r = 0;                              /* UserHasLicenseForApp: k_EUserHasLicenseResultHasLicense */
         else if (k == 24 || k == 23) r = 1;
     } else if (!strncmp(ifn, "SteamFriends", 12)) {
+        /* SteamFriends018 (Steamworks 1.5x/1.6x, SetPersonaName removed):
+         * #0 GetPersonaName, #1 GetPersonaState, #2 GetFriendCount, #3 GetFriendByIndex,
+         * #6 GetFriendPersonaName, #8 GetFriendPersonaNameHistory. */
         if (k == 0) r = (uintptr_t)"Player";                  /* GetPersonaName */
-        else if (k == 2) r = 1;                               /* GetPersonaState: online */
+        else if (k == 1) r = 1;                               /* GetPersonaState: online */
+        else if (k == 2) r = 0;                               /* GetFriendCount: 0 */
+        else if (k == 3) { wr64(c->rdx, 0); r = c->rdx; }     /* GetFriendByIndex: k_steamIDNil via sret */
+        else if (k == 6 || k == 8) r = (uintptr_t)"";         /* GetFriendPersonaName / History: never NULL */
     } else if (!strncmp(ifn, "SteamUtils", 10)) {
         if (k == 2) r = 1;                                    /* GetConnectedUniverse: public */
         else if (k == 3) r = (uint64_t)time(NULL);            /* GetServerRealTime */

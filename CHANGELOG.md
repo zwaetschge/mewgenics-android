@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.4 — 2026-12-04
+- **SteamFriends018 crash fix (Issue #5):** Fixed an off-by-one in the `ISteamFriends` vtable stub
+  where `GetFriendCount` (`#2`) returned `1` instead of `0` and `GetFriendPersonaName` (`#6`)
+  returned `NULL`, causing a reproducible null-pointer `SIGSEGV` once the game queries Steam
+  friends.
+- **Mali-G615 / Dimensity 8300 white-screen fix (Issues #2 & #3):** Split `mat2x4 color_xform`
+  inside `struct vertex` into two `vec4` varyings and enabled SPIRV-Cross I/O block flattening
+  (`force_flattened_io_blocks`) so no `struct` or non-square matrix varyings cross the VS→FS
+  boundary on ARM Mali Valhall drivers; also guarded `log2(0)` in `mip_level()`.
+- **Clean `:game` process isolation & crash diagnostics (Issue #6):** `MewActivity` now runs in its
+  own `:game` process and always terminates cleanly on exit so relaunching never collides with a
+  stale `0x140000000` mapping; if the game exits unexpectedly, the launcher now shows a clear note
+  pointing to `user/runtime.log` instead of looking like missing game files.
+
 ## 0.2.3 — 2026-12-02
 - **Caves crash fix (Mali / Dimensity & all OpenGL ES drivers):** `GL_RGBA16F` HDR framebuffers in
   Caves were created with desktop-style `GL_UNSIGNED_BYTE` type, which OpenGL ES rejects with

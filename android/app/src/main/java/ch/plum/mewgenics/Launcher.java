@@ -43,6 +43,7 @@ public class Launcher extends Activity {
     private Button play, importBtn, importSaveBtn, exportSaveBtn;
     private GameImporter importer;
     private int pendingExportSlot = 0;
+    private boolean gameLaunched = false;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     /** Where the game data is imported to (Launcher import, USB copy). */
@@ -92,7 +93,7 @@ public class Launcher extends Activity {
         col.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("Statische Rekompilierung für Android (v0.2.3)");
+        sub.setText("Statische Rekompilierung für Android (v0.2.4)");
         sub.setTextColor(Color.rgb(190, 180, 200));
         sub.setPadding(0, 0, 0, dp(16));
         col.addView(sub);
@@ -230,16 +231,50 @@ public class Launcher extends Activity {
         play.setEnabled(ok);
         if (ok) {
             File g = new File(gameDir(this), "resources.gpak");
-            status.setText(String.format(Locale.ROOT, "Spieldaten gefunden (resources.gpak %.2f GB, %s).", g.length() / 1e9,
-                    gameDir(this).equals(importDir(this)) ? "importiert" : "von Plum Hub"));
+            String msg = String.format(Locale.ROOT, "Spieldaten gefunden (resources.gpak %.2f GB, %s).", g.length() / 1e9,
+                    gameDir(this).equals(importDir(this)) ? "importiert" : "von Plum Hub");
+            if (gameLaunched) {
+                gameLaunched = false;
+                String note = readCrashHint(new File(userDir(this), "runtime.log"));
+                if (note != null) msg = msg + "\n⚠ " + note;
+            }
+            status.setText(msg);
         } else {
             status.setText("Noch keine Spieldaten. Bitte importieren.");
         }
         if (saveStatus != null) saveStatus.setText(SaveManager.allSlotsSummary(userDir(this)));
     }
 
+    private static String readCrashHint(File log) {
+        if (!log.isFile() || log.length() == 0) return null;
+        try (java.io.RandomAccessFile rf = new java.io.RandomAccessFile(log, "r")) {
+            long len = rf.length();
+            long start = Math.max(0, len - 8192);
+            rf.seek(start);
+            byte[] buf = new byte[(int) (len - start)];
+            rf.readFully(buf);
+            String tail = new String(buf, java.nio.charset.StandardCharsets.UTF_8);
+            if (tail.contains("[android] exit 0") || tail.contains("[proc] ExitProcess(0)")) return null;
+            String[] lines = tail.split("\n");
+            for (int i = lines.length - 1; i >= 0; i--) {
+                String l = lines[i].trim();
+                if (l.contains("FATAL:") || l.contains("cannot load")) {
+                    return "Letzter Start beendet: " + l + " (Log: user/runtime.log)";
+                }
+            }
+            return "Letzter Start wurde unerwartet beendet (evtl. RAM-Limit/Crash – Log: user/runtime.log).";
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     private void startGame() {
-        startActivity(new Intent(this, MewActivity.class));
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        Intent i = new Intent(this, MewActivity.class);
+        i.putExtra(PREF_RENDER_MODE, getRenderMode(prefs));
+        i.putExtra(PREF_TOUCH_PILL, prefs.getBoolean(PREF_TOUCH_PILL, true));
+        gameLaunched = true;
+        startActivity(i);
     }
 
     private void pickFolder() {
