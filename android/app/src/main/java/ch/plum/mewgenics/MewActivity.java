@@ -57,8 +57,14 @@ public class MewActivity extends SDLActivity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         SharedPreferences prefs = getSharedPreferences(Launcher.PREFS, MODE_PRIVATE);
-        applyRenderScale(prefs);
-        if (prefs.getBoolean(Launcher.PREF_TOUCH_PILL, true)) {
+        int renderMode = getIntent() != null && getIntent().hasExtra(Launcher.PREF_RENDER_MODE)
+                ? getIntent().getIntExtra(Launcher.PREF_RENDER_MODE, 1)
+                : Launcher.getRenderMode(prefs);
+        boolean showPill = getIntent() != null && getIntent().hasExtra(Launcher.PREF_TOUCH_PILL)
+                ? getIntent().getBooleanExtra(Launcher.PREF_TOUCH_PILL, true)
+                : prefs.getBoolean(Launcher.PREF_TOUCH_PILL, true);
+        applyRenderScale(renderMode);
+        if (showPill) {
             installMousePill(prefs);
         }
     }
@@ -73,9 +79,8 @@ public class MewActivity extends SDLActivity {
         ui.removeCallbacks(syncTask);
     }
 
-    private void applyRenderScale(SharedPreferences prefs) {
+    private void applyRenderScale(int mode) {
         if (mSurface == null) return;
-        int mode = Launcher.getRenderMode(prefs);
         if (mode >= 2) return; // Native full resolution
         int cap = (mode == 0) ? RENDER_PERF : RENDER_MAX;
         DisplayMetrics dm = new DisplayMetrics();

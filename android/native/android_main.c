@@ -81,5 +81,6 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char *argv[])
     if (pthread_create(&th, &at, game_thread, NULL)) { w64_log("[android] pthread_create failed"); return 1; }
     pthread_join(th, NULL);
     w64_log("[android] game returned %d", g_rc);
+    w64_shutdown(g_rc);
     return g_rc;
 }
