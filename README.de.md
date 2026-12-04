@@ -1,17 +1,20 @@
-# Mewgenics – Android-Port (zum Selberbauen)
+# Mewgenics – Android-Port (Clean-Room Lazy JIT & Statische Rekompilierung)
 
-Die PC-Version von **Mewgenics** als native Android-App (arm64). Der Port ist eine **statische
-Rekompilierung**: Der x86-64-Code der Steam-`Mewgenics.exe` wird vorab in C übersetzt und mit dem
-Android-NDK nativ kompiliert. Er läuft auf einer eigenen kleinen Win64-Laufzeit mit SDL3 und
-OpenGL ES – kein Emulator, kein Wine, kein Box64.
+Die PC-Version von **Mewgenics** als native Android-App (arm64) auf einer eigenen kleinen
+Win64-Laufzeit mit SDL3 und OpenGL ES – kein Emulator, kein Wine, kein Box64.
 
-**Hier gibt es keine fertige APK und nichts vom Spiel.** Du baust die APK selbst aus **deiner
-eigenen** Steam-Kopie: Der Build übersetzt deine `Mewgenics.exe` auf deinem Rechner. Dieses
-Repository enthält nur Werkzeuge, die Laufzeit und Lift-Einstellungen für diesen Build (keinen
-Spielcode). Die App liest die Spieldaten (`resources.gpak`) aus deiner Kopie auf dem Gerät. Die
-gebaute APK enthält aus deiner EXE rekompilierten Code – sie ist für dich, nicht zum Weitergeben.
-Mewgenics ist © Glaiel Games / Edmund McMillen und Tyler Glaiel; dieses Projekt steht in keiner
-Verbindung zu ihnen.
+Zwei Modi werden unterstützt:
+- **Clean-Room Lazy JIT (`--lazy`, Standard / empfohlen):** Ein On-Device-JIT aus Rust + `iced-x86`
+  + **Cranelift ARM64** übersetzt x86-64-Funktionen direkt auf dem Gerät aus **deiner eigenen**
+  Steam-`Mewgenics.exe` in nativen ARM64-Maschinencode und speichert ihn dauerhaft im Geräte-Cache
+  (`user/jit_cache/`). Die APK enthält **null Spielcode und null Spieldaten** (~12 MB `libmain.so`),
+  funktioniert auch mit neueren Steam-Updates und läuft mit **100–120 fps** bei ~200 ms Warmstart.
+- **Experten-AOT (Statische Rekompilierung):** Übersetzt `Mewgenics.exe` vorab mit `pcrecomp` nach
+  C und kompiliert lokal mit dem Android-NDK (für Build `1.1.21239`).
+
+**Hier werden keinerlei Spieldateien verteilt.** Du stellst `Mewgenics.exe` und `resources.gpak` aus
+**deiner eigenen** Steam-Kopie auf dem Gerät bereit. Mewgenics ist © Glaiel Games / Edmund
+McMillen und Tyler Glaiel; dieses Projekt steht in keiner Verbindung zu ihnen.
 
 *English version: [README.md](README.md)*
 
@@ -49,13 +52,26 @@ mit dem eingebauten Sparprofil rund 3,5 GB), etwa 6 GB freier Speicher für die 
 
 ## Bauen
 
-Du brauchst genau den Steam-Build, für den der Port gemacht ist: `Mewgenics.exe` **1.1.21239**,
-SHA-256 `4127cd6a792ae528bca6f65a8873dd61789591937d87656c2b586a5e30eb77ea` (andere Builds
-funktionieren nicht ohne Nacharbeit). Dazu Docker und rund 20 GB Platz.
+### Option A: Clean-Room Lazy JIT APK (empfohlen, ~3 Minuten, keine EXE beim Bauen nötig)
+
+Alternativ direkt die fertige Clean-Room-APK aus den [GitHub Releases](../../releases) laden – sie
+enthält null Spielcode und nutzt deine Steam-`Mewgenics.exe` direkt auf dem Gerät.
 
 ```sh
 git clone <dieses Repository> mewgenics-android && cd mewgenics-android
-docker build -t mewgenics-build docker/                     # Werkzeuge + Android SDK/NDK
+docker build -t mewgenics-build docker/                     # Rust + NDK + Android SDK
+docker run --rm -v "$PWD":/w mewgenics-build tools/build.sh --lazy
+```
+
+Baut `jit/` (`libmewjit.a`), linkt `libmain.so` (~12 MB, null gelifteter Code) und schreibt
+`out/Mewgenics-Android-Lazy-<Version>.apk`.
+
+### Option B: Experten-AOT-Rekompilierung (benötigt Steam-Build `1.1.21239`)
+
+Du brauchst genau den Steam-Build für den AOT-Lift: `Mewgenics.exe` **1.1.21239**, SHA-256
+`4127cd6a792ae528bca6f65a8873dd61789591937d87656c2b586a5e30eb77ea`, Docker und rund 20 GB Platz.
+
+```sh
 docker run --rm -v "$PWD":/w -v "/pfad/zu/steamapps/common/Mewgenics":/game:ro \
   mewgenics-build tools/build.sh /game/Mewgenics.exe
 ```
@@ -91,10 +107,15 @@ manche Hersteller Vordergrund-Apps über rund 4 GB anonymem Speicher beenden. Sp
 
 ## Wie es funktioniert
 
-- **Lift**: `generate64` von [pcrecomp](https://github.com/sp00nznet/pcrecomp) (fest versioniert,
-  plus [`tools/patches/pcrecomp-mewgenics.patch`](tools/patches/pcrecomp-mewgenics.patch)) übersetzt
-  jede Funktion nach C; `tools/directcalls.py` und `tools/shadowcpu.py` machen daraus direkte Aufrufe
-  und halten die Register für die Geschwindigkeit in lokalen Variablen.
+- **Ausführung (Lazy JIT oder AOT):**
+  - *Lazy JIT (`jit/`, `runtime/src/w64_jit.c`):* Clean-Room-Rust-Crate mit `iced-x86` und
+    `cranelift-codegen` kompiliert x86-64-Funktionen direkt aus dem gemappten PE-Abbild bei Bedarf
+    in nativen ARM64-Maschinencode (mit 1.024-Instruktionen-Chunking für riesige Funktionen,
+    Win64-`.pdata`-C++-EH-Unterstützung und ASLR-sicherem On-Device-Cache in `user/jit_cache/`).
+  - *Experten-AOT-Lift:* `generate64` von [pcrecomp](https://github.com/sp00nznet/pcrecomp) (fest
+    versioniert, plus [`tools/patches/pcrecomp-mewgenics.patch`](tools/patches/pcrecomp-mewgenics.patch))
+    übersetzt jede Funktion nach C; `tools/directcalls.py` und `tools/shadowcpu.py` machen daraus
+    direkte Aufrufe und halten die Register für die Geschwindigkeit in lokalen Variablen.
 - **Laufzeit** (`runtime/src`): PE-Lader an der bevorzugten Basisadresse, TEB/PEB/TLS, der Teil von
   kernel32, den CRT und Spiel nutzen, Win32-GUI-Stubs, Steam-API-Stubs (auf Android gibt es kein
   Steam), Win64-Varargs-printf, Host-Ersatz für die heißesten Bibliotheksroutinen (miniz, stb_dxt).

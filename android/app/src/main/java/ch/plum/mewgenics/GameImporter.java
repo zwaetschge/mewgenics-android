@@ -54,6 +54,23 @@ final class GameImporter {
         return new File(dir, "Mewgenics.exe").isFile() && new File(dir, "resources.gpak").isFile();
     }
 
+    static boolean isPe32Plus(File f) {
+        try (java.io.RandomAccessFile rf = new java.io.RandomAccessFile(f, "r")) {
+            if (rf.length() < 0x100) return false;
+            if (rf.readUnsignedByte() != 'M' || rf.readUnsignedByte() != 'Z') return false;
+            rf.seek(0x3c);
+            int pe = Integer.reverseBytes(rf.readInt());
+            if (pe < 0 || pe + 26 > rf.length()) return false;
+            rf.seek(pe);
+            if (rf.readUnsignedByte() != 'P' || rf.readUnsignedByte() != 'E' || rf.readUnsignedByte() != 0 || rf.readUnsignedByte() != 0) return false;
+            rf.seek(pe + 24);
+            int magic = rf.readUnsignedByte() | (rf.readUnsignedByte() << 8);
+            return magic == 0x20b;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     static String sha256(File f) throws IOException {
         try (InputStream in = new FileInputStream(f)) {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
@@ -119,11 +136,18 @@ final class GameImporter {
                     copy(in, out, d.name);
                 }
                 if (d == exe) {
-                    String h = sha256(out);
-                    if (!h.equals(EXE_SHA256)) {
-                        out.delete();
-                        return new Result(false, "Diese Mewgenics.exe stammt aus einer anderen Spielversion (SHA-256 " + h.substring(0, 12)
-                                + "…). Der Port wurde aus der Version " + EXE_SHA256.substring(0, 12) + "… übersetzt.");
+                    if (BuildConfig.LAZY_JIT) {
+                        if (!isPe32Plus(out)) {
+                            out.delete();
+                            return new Result(false, "Mewgenics.exe ist keine gültige Windows-64-Bit-Datei (PE32+).");
+                        }
+                    } else {
+                        String h = sha256(out);
+                        if (!h.equals(EXE_SHA256)) {
+                            out.delete();
+                            return new Result(false, "Diese Mewgenics.exe stammt aus einer anderen Spielversion (SHA-256 " + h.substring(0, 12)
+                                    + "…). Der AOT-Port wurde aus der Version " + EXE_SHA256.substring(0, 12) + "… übersetzt.");
+                        }
                     }
                 }
             }

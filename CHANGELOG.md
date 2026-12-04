@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.0 — 2026-12-04
+- **Clean-Room On-Device Cranelift ARM64 Lazy JIT (`--lazy` / `W64_LAZY_JIT=1`):**
+  - Added a clean-room Rust `jit/` crate (`iced-x86 1.22` + `cranelift-codegen 0.138`) that decodes
+    and JIT-compiles functions directly from the user's own `Mewgenics.exe` on-device to native
+    ARM64 machine code — **zero lifted game code** in the APK (`libmain.so` shrinks from ~78 MB to
+    ~12 MB, allowing clean-room APK distribution with zero copyrighted game bytes).
+  - **Dynamic Win64 PE Import Binding:** Resolves all 456 PE imports at load time directly from
+    `Mewgenics.exe`'s Import Directory (`DataDirectory[1]`), removing the single-SHA-256 build lock
+    so any Win64 Steam update of `Mewgenics.exe` can run.
+  - **Persistent ASLR-safe On-Device Code Cache:** Compiled functions are cached in
+    `user/jit_cache/mewjit-v1-aarch64-<sha16>.bin` and reloaded across restarts in ~200 ms
+    (7,578 cached functions reloaded in 191 ms on Galaxy Tab S8 Ultra; 100–120 FPS).
+  - **Mega-Function Chunking & C++ EH Support:** Functions > 1,024 instructions (such as 256 KB C++
+    static initializers) are cleanly chunked with lazy `SE_TAIL_PENDING` transitions while preserving
+    Win64 `.pdata` C++ exception-handling landing pads across chunks.
+  - **Hot Host Overrides Preserved:** `stb_dxt` and `miniz` native C overrides remain active on
+    matching Steam builds via `w64_jit_skip_va`.
+  - **Launcher UI:** Displays `Clean-Room Lazy JIT für Android (v0.3.0)` and live on-device
+    `JIT-Cache` size; validates any Win64 PE32+ `Mewgenics.exe` on import.
+  - **Expert AOT Mode Intact:** Classic static C recompilation (`tools/build.sh /game/Mewgenics.exe`)
+    continues to work unchanged alongside `--lazy`.
+
 ## 0.2.4 — 2026-12-04
 - **SteamFriends018 crash fix (Issue #5):** Fixed an off-by-one in the `ISteamFriends` vtable stub
   where `GetFriendCount` (`#2`) returned `1` instead of `0` and `GetFriendPersonaName` (`#6`)

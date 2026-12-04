@@ -9,10 +9,15 @@ android {
         applicationId = "ch.plum.mewgenics"
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.2.4"
+        versionCode = 7
+        versionName = "0.3.0"
         ndk { abiFilters += "arm64-v8a" }
+        val libMain = file("src/main/jniLibs/arm64-v8a/libmain.so")
+        val isLazy = System.getenv("MEW_LAZY_JIT") == "1" ||
+            (System.getenv("MEW_LAZY_JIT") != "0" && libMain.exists() && libMain.length() < 30_000_000L)
+        buildConfigField("boolean", "LAZY_JIT", isLazy.toString())
     }
+    buildFeatures { buildConfig = true }
     // libmain.so (runtime + lifted game code) and libSDL3.so are prebuilt with the NDK from the
     // player's own Mewgenics.exe by tools/build.sh (tools/build_android_so.sh).
     packaging { jniLibs { useLegacyPackaging = true } }

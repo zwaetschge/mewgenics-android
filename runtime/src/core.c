@@ -184,20 +184,42 @@ w64_fn w64_find(const char *dll, const char *name)
     for (int i = 0; i < g_nreg; i++)
         if (!strcmp(g_reg[i]->name, name) && (!dll || !g_reg[i]->dll || dll_eq(g_reg[i]->dll, dll)))
             return g_reg[i]->fn;
-    return NULL;
+    return w64_find_stub_dll(dll);
 }
 
 typedef struct { w64_fn fn; const char *dll, *name; } slot_t;
 static slot_t g_slots[W64_SENT_SLOTS];
+#ifdef W64_LAZY_JIT
+static uint32_t g_nslots = 0;
+static uint32_t g_nimp_slots = 0;
+#else
 static uint32_t g_nslots = HLE_COUNT;
+#endif
 static pthread_mutex_t g_slot_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static void unimpl_import(CPU *c);
 
+uint32_t w64_import_slot(const char *dll, const char *name)
+{
+    pthread_mutex_lock(&g_slot_mu);
+    if (g_nslots >= W64_SENT_SLOTS) { pthread_mutex_unlock(&g_slot_mu); w64_fatal(NULL, "out of import slots"); }
+    uint32_t i = g_nslots++;
+    g_slots[i].dll = dll ? strdup(dll) : "host";
+    g_slots[i].name = name ? strdup(name) : "?";
+    g_slots[i].fn = w64_find(dll, name);
+    pthread_mutex_unlock(&g_slot_mu);
+    return i;
+}
+
 uint64_t w64_hostfn(const char *name, w64_fn fn)
 {
     pthread_mutex_lock(&g_slot_mu);
-    for (uint32_t i = HLE_COUNT; i < g_nslots; i++)
+#ifdef W64_LAZY_JIT
+    uint32_t start = g_nimp_slots;
+#else
+    uint32_t start = HLE_COUNT;
+#endif
+    for (uint32_t i = start; i < g_nslots; i++)
         if (g_slots[i].fn == fn && g_slots[i].name == name) { pthread_mutex_unlock(&g_slot_mu); return HLE_SENTINEL(i); }
     if (g_nslots >= W64_SENT_SLOTS) { pthread_mutex_unlock(&g_slot_mu); w64_fatal(NULL, "out of host-function slots"); }
     uint32_t i = g_nslots++;
@@ -255,16 +277,38 @@ void w64_add_override(uint64_t va, w64_fn fn, const char *name)
     if (g_novr < 64) { g_ovr[g_novr].va = va; g_ovr[g_novr].fn = fn; g_ovr[g_novr].name = name; g_novr++; }
 }
 
+static int g_ovr_active;
+
+void w64_for_each_override(void (*cb)(uint64_t va))
+{
+    if (!g_ovr_active || !cb) return;
+    for (int k = 0; k < g_novr; k++) cb(g_ovr[k].va);
+}
+
+int w64_has_override(uint64_t va)
+{
+    if (!g_ovr_active) return 0;
+    for (int k = 0; k < g_novr; k++) if (g_ovr[k].va == va) return 1;
+    return 0;
+}
+
 static void ht_build(void)
 {
     g_ht = calloc(HT_SIZE, sizeof *g_ht);
+#ifndef W64_LAZY_JIT
     for (uint32_t i = 0; i < recomp_dispatch_count; i++) {
         uint32_t h = ht_hash(recomp_dispatch_table[i].va);
         while (g_ht[h].va) h = (h + 1) & (HT_SIZE - 1);
         g_ht[h].va = recomp_dispatch_table[i].va;
         g_ht[h].fn = recomp_dispatch_table[i].fn;
     }
+#endif
     int off = getenv("W64_NO_OVERRIDES") != NULL;
+#ifdef W64_LAZY_JIT
+    /* Address-pinned hot overrides (stb_dxt, miniz) only apply to the matching Steam build. */
+    if (w64_image_base != 0x140000000ull || w64_image_size != 22495232u || w64_entry != 0x140d3e8acull) off = 1;
+#endif
+    g_ovr_active = !off;
     for (int k = 0; k < g_novr && !off; k++) {
         uint32_t h = ht_hash(g_ovr[k].va);
         while (g_ht[h].va && g_ht[h].va != g_ovr[k].va) h = (h + 1) & (HT_SIZE - 1);
@@ -317,7 +361,11 @@ void dispatch(CPU *c, uint64_t target)
             if (g_slot_stat < 0) { g_slot_stat = getenv("W64_GLSTAT") != NULL; if (g_slot_stat) g_slot_calls = calloc(W64_SENT_SLOTS, sizeof *g_slot_calls); }
             if (g_slot_calls) __atomic_fetch_add(&g_slot_calls[i], 1, __ATOMIC_RELAXED);
         }
+#ifdef W64_LAZY_JIT
+        if (w64_trace && i < g_nimp_slots) w64_log("[imp] %s", s->name);
+#else
         if (w64_trace && i < HLE_COUNT) w64_log("[imp] %s", s->name);
+#endif
         t_cur_slot = i;
         if (!s->fn) unimpl_import(c);
         if (t_reg) { int64_t sv = t_reg->slot; t_reg->slot = (int64_t)i; s->fn(c); t_reg->slot = sv; }
@@ -339,6 +387,12 @@ void dispatch(CPU *c, uint64_t target)
             return;
         }
     }
+#ifdef W64_LAZY_JIT
+    if (target >= w64_image_base && target < w64_image_base + w64_image_size) {
+        extern int w64_jit_dispatch(CPU *c, uint64_t target);
+        if (w64_jit_dispatch(c, target)) return;
+    }
+#endif
     if (target == 0) w64_fatal(c, "call to NULL");
     w64_fatal(c, "dispatch to unknown guest address %#llx", (unsigned long long)target);
 }
@@ -568,6 +622,42 @@ int w64_load(const char *exe_path)
     g_image_delta = 0;
 
     /* IAT -> sentinels */
+    int missing = 0;
+#ifdef W64_LAZY_JIT
+    uint32_t nbound = 0;
+    uint32_t imp_rva = u32at(opt + 112 + 1 * 8), imp_sz = u32at(opt + 112 + 1 * 8 + 4);
+    if (imp_rva && imp_sz >= 20) {
+        for (uint64_t d = base + imp_rva; d + 20 <= base + imp_rva + imp_sz; d += 20) {
+            uint32_t oft_rva = rd32(d + 0), name_rva = rd32(d + 12), ft_rva = rd32(d + 16);
+            if (!name_rva || !ft_rva) break;
+            const char *dll = (const char *)(uintptr_t)(base + name_rva);
+            uint64_t oft = base + (oft_rva ? oft_rva : ft_rva);
+            uint64_t ft = base + ft_rva;
+            for (;; oft += 8, ft += 8) {
+                uint64_t thunk = rd64(oft);
+                if (!thunk) break;
+                char ordbuf[32];
+                const char *nm_str;
+                if (thunk & (1ull << 63)) {
+                    snprintf(ordbuf, sizeof ordbuf, "#%u", (unsigned)(thunk & 0xFFFFu));
+                    nm_str = ordbuf;
+                } else {
+                    nm_str = (const char *)(uintptr_t)(base + (thunk & 0x7FFFFFFFull) + 2);
+                }
+                uint32_t s = w64_import_slot(dll, nm_str);
+                if (!g_slots[s].fn) missing++;
+                wr64(ft, HLE_SENTINEL(s));
+                nbound++;
+            }
+        }
+    }
+    g_nimp_slots = g_nslots;
+    w64_log("[load] %s at %#llx, %u bytes, entry %#llx, %u imports (%d not implemented) [Lazy JIT]",
+            exe_path, (unsigned long long)base, soi, (unsigned long long)w64_entry, nbound, missing);
+    if (getenv("W64_LIST_MISSING"))
+        for (uint32_t i = 0; i < g_nimp_slots; i++)
+            if (!g_slots[i].fn) w64_log("  missing %s!%s", g_slots[i].dll, g_slots[i].name);
+#else
     for (uint32_t i = 0; i < HLE_COUNT; i++) {
         const hle_import_t *im = &recomp_imports[i];
         g_slots[i].dll = im->dll;
@@ -575,13 +665,13 @@ int w64_load(const char *exe_path)
         g_slots[i].fn = w64_find(im->dll, im->name);
         wr64(im->slot, HLE_SENTINEL(i));
     }
-    int missing = 0;
     for (uint32_t i = 0; i < HLE_COUNT; i++) if (!g_slots[i].fn) missing++;
     w64_log("[load] %s at %#llx, %u bytes, entry %#llx, %u imports (%d not implemented)",
             exe_path, (unsigned long long)base, soi, (unsigned long long)w64_entry, HLE_COUNT, missing);
     if (getenv("W64_LIST_MISSING"))
         for (uint32_t i = 0; i < HLE_COUNT; i++)
             if (!g_slots[i].fn) w64_log("  missing %s!%s", g_slots[i].dll, g_slots[i].name);
+#endif
 
     /* TLS directory (data dir 9) */
     uint32_t tls_rva = u32at(opt + 112 + 9 * 8);
@@ -624,6 +714,9 @@ int w64_load(const char *exe_path)
     }
     ht_build();
     free(f);
+#ifdef W64_LAZY_JIT
+    { extern int w64_jit_setup(const char *userdir); if (w64_jit_setup(w64_userdir)) return -1; }
+#endif
     return 0;
 }
 
@@ -661,12 +754,16 @@ static void *watchdog(void *arg)
 /* ---- sampling profiler (W64_PROF=1): guest rip of every thread at ~1 kHz ---- */
 static uint64_t func_of(uint64_t rip)
 {
+#ifdef W64_LAZY_JIT
+    return rip;
+#else
     int lo = 0, hi = (int)recomp_dispatch_count - 1, best = -1;
     while (lo <= hi) {
         int m = (lo + hi) / 2;
         if (recomp_dispatch_table[m].va <= rip) { best = m; lo = m + 1; } else hi = m - 1;
     }
     return best >= 0 ? recomp_dispatch_table[best].va : 0;
+#endif
 }
 #define PROF_N 8192
 static struct { uint64_t va; uint64_t n; } g_prof[PROF_N];

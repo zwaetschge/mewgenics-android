@@ -93,7 +93,9 @@ public class Launcher extends Activity {
         col.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("Statische Rekompilierung für Android (v0.2.4)");
+        sub.setText(BuildConfig.LAZY_JIT
+                ? "Clean-Room Lazy JIT für Android (v0.3.0)"
+                : "Statische Rekompilierung für Android (v0.3.0 · AOT)");
         sub.setTextColor(Color.rgb(190, 180, 200));
         sub.setPadding(0, 0, 0, dp(16));
         col.addView(sub);
@@ -233,6 +235,15 @@ public class Launcher extends Activity {
             File g = new File(gameDir(this), "resources.gpak");
             String msg = String.format(Locale.ROOT, "Spieldaten gefunden (resources.gpak %.2f GB, %s).", g.length() / 1e9,
                     gameDir(this).equals(importDir(this)) ? "importiert" : "von Plum Hub");
+            if (BuildConfig.LAZY_JIT) {
+                File cacheDir = new File(userDir(this), "jit_cache");
+                long cacheBytes = 0;
+                File[] cf = cacheDir.listFiles();
+                if (cf != null) for (File f : cf) if (f.isFile()) cacheBytes += f.length();
+                msg += cacheBytes > 0
+                        ? String.format(Locale.ROOT, "\nJIT-Cache bereit (%.1f MB).", cacheBytes / 1e6)
+                        : "\nLazy JIT: Der erste Start kompiliert Spielfunktionen direkt auf dem Gerät in den Cache.";
+            }
             if (gameLaunched) {
                 gameLaunched = false;
                 String note = readCrashHint(new File(userDir(this), "runtime.log"));
