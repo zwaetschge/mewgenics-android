@@ -23,7 +23,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
-import java.util.Locale;
 
 /** Start screen: game data import, PC save import/export, display & touch options, and launch. */
 public class Launcher extends Activity {
@@ -40,7 +39,7 @@ public class Launcher extends Activity {
 
     private TextView status, saveStatus;
     private ProgressBar bar;
-    private Button play, importBtn, importSaveBtn, exportSaveBtn;
+    private Button play, importBtn, clearJitBtn, importSaveBtn, exportSaveBtn;
     private GameImporter importer;
     private int pendingExportSlot = 0;
     private boolean gameLaunched = false;
@@ -93,9 +92,7 @@ public class Launcher extends Activity {
         col.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText(BuildConfig.LAZY_JIT
-                ? "Clean-Room Lazy JIT für Android (v0.3.0)"
-                : "Statische Rekompilierung für Android (v0.3.0 · AOT)");
+        sub.setText(getString(BuildConfig.LAZY_JIT ? R.string.subtitle_lazy : R.string.subtitle_aot, BuildConfig.VERSION_NAME));
         sub.setTextColor(Color.rgb(190, 180, 200));
         sub.setPadding(0, 0, 0, dp(16));
         col.addView(sub);
@@ -115,17 +112,23 @@ public class Launcher extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(0, dp(10), 0, 0);
         play = new Button(this);
-        play.setText("Spielen");
+        play.setText(R.string.btn_play);
         play.setOnClickListener(v -> startGame());
         importBtn = new Button(this);
-        importBtn.setText("Spieldaten importieren");
+        importBtn.setText(R.string.btn_import_data);
         importBtn.setOnClickListener(v -> pickFolder());
         row.addView(play);
         row.addView(importBtn);
+        if (BuildConfig.LAZY_JIT) {
+            clearJitBtn = new Button(this);
+            clearJitBtn.setText(R.string.btn_clear_jit);
+            clearJitBtn.setOnClickListener(v -> clearJitCache());
+            row.addView(clearJitBtn);
+        }
         col.addView(row);
 
         // --- PC Save Import / Export ---
-        TextView saveHdr = sectionHeader("Spielstände (PC ↔ Android)");
+        TextView saveHdr = sectionHeader(getString(R.string.hdr_saves));
         col.addView(saveHdr);
 
         saveStatus = new TextView(this);
@@ -137,25 +140,25 @@ public class Launcher extends Activity {
         LinearLayout saveRow = new LinearLayout(this);
         saveRow.setOrientation(LinearLayout.HORIZONTAL);
         importSaveBtn = new Button(this);
-        importSaveBtn.setText("PC-Save importieren (.sav)");
+        importSaveBtn.setText(R.string.btn_import_save);
         importSaveBtn.setOnClickListener(v -> pickSaveImport());
         exportSaveBtn = new Button(this);
-        exportSaveBtn.setText("Save exportieren");
+        exportSaveBtn.setText(R.string.btn_export_save);
         exportSaveBtn.setOnClickListener(v -> pickSaveExportSlot());
         saveRow.addView(importSaveBtn);
         saveRow.addView(exportSaveBtn);
         col.addView(saveRow);
 
         // --- Render Resolution (3-tier for Mali / mid-range smooth rain & battles) ---
-        TextView gfxHdr = sectionHeader("Render-Auflösung");
+        TextView gfxHdr = sectionHeader(getString(R.string.hdr_render_res));
         col.addView(gfxHdr);
 
         RadioGroup resGroup = new RadioGroup(this);
         resGroup.setOrientation(LinearLayout.VERTICAL);
         String[] resLabels = {
-            "Leistung (max. 1280 px Breite – flüssiger bei Regen & großen Kämpfen)",
-            "Standard (max. 1920 px Breite – guter Mix aus Schärfe & Tempo)",
-            "Volle Bildschirmauflösung (am schärfsten, braucht mehr GPU-Leistung)"
+            getString(R.string.res_perf),
+            getString(R.string.res_std),
+            getString(R.string.res_full)
         };
         int curMode = getRenderMode(prefs);
         for (int i = 0; i < resLabels.length; i++) {
@@ -174,11 +177,11 @@ public class Launcher extends Activity {
         col.addView(resGroup);
 
         // --- Touch Mouse Helper Pill ---
-        TextView touchHdr = sectionHeader("Touch-Steuerung");
+        TextView touchHdr = sectionHeader(getString(R.string.hdr_touch));
         col.addView(touchHdr);
 
         CheckBox touchPill = new CheckBox(this);
-        touchPill.setText("Schwebende Maus-Buttons (R = Rechtsklick, M = Mittelklick / Taktikansicht)");
+        touchPill.setText(R.string.touch_pill_label);
         touchPill.setTextColor(Color.rgb(230, 230, 235));
         touchPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         touchPill.setChecked(prefs.getBoolean(PREF_TOUCH_PILL, true));
@@ -190,19 +193,16 @@ public class Launcher extends Activity {
         touchHelp.setTextColor(Color.rgb(175, 168, 190));
         touchHelp.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         touchHelp.setPadding(dp(4), dp(4), 0, 0);
-        touchHelp.setText("• R tippen → nächster Tipp ist ein Rechtsklick (Untersuchen / Umdrehen). R gedrückt halten → Dauer-Rechtsklick.\n"
-                + "• M tippen → Mittelklick (Taktikansicht ein/aus). Auch per 3-Finger-Tipp oder 2-Finger-Tipp (Rechtsklick) nutzbar.\n"
-                + "• Die Leiste lässt sich am Griff verschieben oder mit › einklappen.");
+        touchHelp.setText(R.string.touch_help);
         col.addView(touchHelp);
 
         TextView help = new TextView(this);
         help.setTextColor(Color.rgb(150, 142, 165));
         help.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         help.setPadding(0, dp(16), 0, 0);
-        help.setText("Spieldaten: Mewgenics.exe und resources.gpak (~5,1 GB) aus deiner eigenen Steam-Installation "
-                + "(Import-Ordner: " + importDir(this).getAbsolutePath() + " oder Plum Hub OBB: "
-                + (obbDir(this) != null ? obbDir(this).getAbsolutePath() : "Android/obb/ch.plum.mewgenics")
-                + ").\n\nPC-Saves findest du unter %APPDATA%\\Glaiel Games\\Mewgenics\\<SteamID>\\saves\\steamcampaign01.sav.");
+        help.setText(getString(R.string.help_footer,
+                importDir(this).getAbsolutePath(),
+                obbDir(this) != null ? obbDir(this).getAbsolutePath() : "Android/obb/ch.plum.mewgenics"));
         col.addView(help);
 
         ScrollView sv = new ScrollView(this);
@@ -228,21 +228,36 @@ public class Launcher extends Activity {
         if (play != null && importer == null) refresh();
     }
 
+    private long jitCacheBytes() {
+        File cacheDir = new File(userDir(this), "jit_cache");
+        long total = 0;
+        File[] cf = cacheDir.listFiles();
+        if (cf != null) for (File f : cf) if (f.isFile()) total += f.length();
+        return total;
+    }
+
+    private void clearJitCache() {
+        File cacheDir = new File(userDir(this), "jit_cache");
+        int removed = 0;
+        File[] cf = cacheDir.listFiles();
+        if (cf != null) for (File f : cf) if (f.isFile() && f.delete()) removed++;
+        refresh();
+        status.setText(getString(R.string.status_jit_cleared, removed));
+    }
+
     private void refresh() {
         boolean ok = GameImporter.installed(gameDir(this));
         play.setEnabled(ok);
+        long cacheBytes = BuildConfig.LAZY_JIT ? jitCacheBytes() : 0;
+        if (clearJitBtn != null) clearJitBtn.setEnabled(cacheBytes > 0);
         if (ok) {
             File g = new File(gameDir(this), "resources.gpak");
-            String msg = String.format(Locale.ROOT, "Spieldaten gefunden (resources.gpak %.2f GB, %s).", g.length() / 1e9,
-                    gameDir(this).equals(importDir(this)) ? "importiert" : "von Plum Hub");
+            String src = getString(gameDir(this).equals(importDir(this)) ? R.string.source_imported : R.string.source_plum_hub);
+            String msg = getString(R.string.status_data_found, g.length() / 1e9, src);
             if (BuildConfig.LAZY_JIT) {
-                File cacheDir = new File(userDir(this), "jit_cache");
-                long cacheBytes = 0;
-                File[] cf = cacheDir.listFiles();
-                if (cf != null) for (File f : cf) if (f.isFile()) cacheBytes += f.length();
-                msg += cacheBytes > 0
-                        ? String.format(Locale.ROOT, "\nJIT-Cache bereit (%.1f MB).", cacheBytes / 1e6)
-                        : "\nLazy JIT: Der erste Start kompiliert Spielfunktionen direkt auf dem Gerät in den Cache.";
+                msg += "\n" + (cacheBytes > 0
+                        ? getString(R.string.status_jit_cache_ready, cacheBytes / 1e6)
+                        : getString(R.string.status_jit_first_run));
             }
             if (gameLaunched) {
                 gameLaunched = false;
@@ -251,12 +266,12 @@ public class Launcher extends Activity {
             }
             status.setText(msg);
         } else {
-            status.setText("Noch keine Spieldaten. Bitte importieren.");
+            status.setText(R.string.status_no_data);
         }
-        if (saveStatus != null) saveStatus.setText(SaveManager.allSlotsSummary(userDir(this)));
+        if (saveStatus != null) saveStatus.setText(SaveManager.allSlotsSummary(this, userDir(this)));
     }
 
-    private static String readCrashHint(File log) {
+    private String readCrashHint(File log) {
         if (!log.isFile() || log.length() == 0) return null;
         try (java.io.RandomAccessFile rf = new java.io.RandomAccessFile(log, "r")) {
             long len = rf.length();
@@ -270,10 +285,10 @@ public class Launcher extends Activity {
             for (int i = lines.length - 1; i >= 0; i--) {
                 String l = lines[i].trim();
                 if (l.contains("FATAL:") || l.contains("cannot load")) {
-                    return "Letzter Start beendet: " + l + " (Log: user/runtime.log)";
+                    return getString(R.string.crash_hint_fatal, l);
                 }
             }
-            return "Letzter Start wurde unerwartet beendet (evtl. RAM-Limit/Crash – Log: user/runtime.log).";
+            return getString(R.string.crash_hint_unexpected);
         } catch (Exception ignored) {
             return null;
         }
@@ -302,13 +317,13 @@ public class Launcher extends Activity {
 
     private void pickSaveExportSlot() {
         String[] items = new String[SaveManager.SLOT_FILES.length];
-        for (int i = 0; i < items.length; i++) items[i] = SaveManager.slotSummary(userDir(this), i);
+        for (int i = 0; i < items.length; i++) items[i] = SaveManager.slotSummary(this, userDir(this), i);
         new AlertDialog.Builder(this)
-                .setTitle("Welchen Spielstand exportieren?")
+                .setTitle(R.string.dlg_export_title)
                 .setItems(items, (d, which) -> {
                     File f = SaveManager.slotFile(userDir(this), which);
                     if (!f.isFile() || f.length() == 0) {
-                        status.setText("Slot " + (which + 1) + " ist leer.");
+                        status.setText(getString(R.string.status_slot_empty, which + 1));
                         return;
                     }
                     pendingExportSlot = which;
@@ -318,7 +333,7 @@ public class Launcher extends Activity {
                     i.putExtra(Intent.EXTRA_TITLE, SaveManager.SLOT_FILES[which]);
                     startActivityForResult(i, PICK_SAVE_EXPORT);
                 })
-                .setNegativeButton("Abbrechen", null)
+                .setNegativeButton(R.string.btn_cancel, null)
                 .show();
     }
 
@@ -327,21 +342,21 @@ public class Launcher extends Activity {
         int suggested = SaveManager.guessSlot(name);
         String[] items = new String[SaveManager.SLOT_FILES.length];
         for (int i = 0; i < items.length; i++) {
-            items[i] = SaveManager.slotSummary(userDir(this), i) + (i == suggested ? "  ★" : "");
+            items[i] = SaveManager.slotSummary(this, userDir(this), i) + (i == suggested ? "  ★" : "");
         }
         new AlertDialog.Builder(this)
-                .setTitle("„" + name + "“ importieren nach …")
+                .setTitle(getString(R.string.dlg_import_title, name))
                 .setItems(items, (d, which) -> {
-                    status.setText("Importiere Spielstand in Slot " + (which + 1) + " …");
+                    status.setText(getString(R.string.status_importing_slot, which + 1));
                     new Thread(() -> {
-                        SaveManager.Result r = SaveManager.importSave(getContentResolver(), srcUri, userDir(this), which);
+                        SaveManager.Result r = SaveManager.importSave(this, getContentResolver(), srcUri, userDir(this), which);
                         ui.post(() -> {
                             refresh();
                             status.setText(r.message);
                         });
                     }, "save-import").start();
                 })
-                .setNegativeButton("Abbrechen", null)
+                .setNegativeButton(R.string.btn_cancel, null)
                 .show();
     }
 
@@ -356,7 +371,7 @@ public class Launcher extends Activity {
         if (req == PICK_SAVE_EXPORT) {
             int slot = pendingExportSlot;
             new Thread(() -> {
-                SaveManager.Result r = SaveManager.exportSave(getContentResolver(), userDir(this), slot, uri);
+                SaveManager.Result r = SaveManager.exportSave(this, getContentResolver(), userDir(this), slot, uri);
                 ui.post(() -> status.setText(r.message));
             }, "save-export").start();
             return;
@@ -365,10 +380,10 @@ public class Launcher extends Activity {
         play.setEnabled(false);
         importBtn.setEnabled(false);
         bar.setVisibility(View.VISIBLE);
-        importer = new GameImporter(getContentResolver(), importDir(this), (file, done, total, bps) -> ui.post(() -> {
+        importer = new GameImporter(this, getContentResolver(), importDir(this), (file, done, total, bps) -> ui.post(() -> {
             bar.setProgress(total > 0 ? (int) (done * 1000 / total) : 0);
-            status.setText(String.format(Locale.ROOT, "Kopiere %s … %.2f / %.2f GB%s", file, done / 1e9, total / 1e9,
-                    bps > 0 ? String.format(Locale.ROOT, " (%.0f MB/s)", bps / 1e6) : ""));
+            String spd = bps > 0 ? getString(R.string.status_speed, bps / 1e6) : "";
+            status.setText(getString(R.string.status_copying, file, done / 1e9, total / 1e9, spd));
         }));
         new Thread(() -> {
             GameImporter.Result r = importer.importTree(uri);
@@ -378,7 +393,7 @@ public class Launcher extends Activity {
                 importBtn.setEnabled(true);
                 refresh();
                 if (!r.ok || !GameImporter.installed(gameDir(this))) status.setText(r.message);
-                else status.setText(r.message + " Bereit zum Spielen.");
+                else status.setText(r.message + getString(R.string.status_ready_suffix));
             });
         }, "import").start();
     }

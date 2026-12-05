@@ -605,6 +605,53 @@ static void es_glCopyTexSubImage2D(CPU *c)
     RETV();
 }
 
+/*
+ * Mali (and strict GLES 3.2 drivers) reject glTexBuffer/glTexBufferRange with
+ * GL_INVALID_OPERATION when given a bare glGenBuffers() name that has never been
+ * bound with glBindBuffer() yet; desktop GL accepts it. Materialize the buffer
+ * object first if glIsBuffer(buf) is false (credit: LukeValen).
+ */
+static void es_ensure_tex_buffer(uint32_t buf)
+{
+    if (!buf) return;
+    HOST(is_buf, "glIsBuffer", uint8_t (*)(uint32_t));
+    HOST(bind_buf, "glBindBuffer", void (*)(uint32_t, uint32_t));
+    HOST(get_int, "glGetIntegerv", void (*)(uint32_t, int32_t *));
+    if (!is_buf || !bind_buf || !get_int) return;
+    if (!is_buf(buf)) {
+        int32_t old = 0;
+        get_int(0x8C2A /* GL_TEXTURE_BUFFER_BINDING */, &old);
+        bind_buf(0x8C2A /* GL_TEXTURE_BUFFER */, buf);
+        bind_buf(0x8C2A /* GL_TEXTURE_BUFFER */, (uint32_t)old);
+    }
+}
+
+static void es_glTexBuffer(CPU *c)
+{
+    if (!w64_gles) DESKTOP("glTexBuffer");
+    static void (*p)(uint32_t, uint32_t, uint32_t);
+    if (!p) p = (void (*)(uint32_t, uint32_t, uint32_t))gl_host_proc("glTexBuffer");
+    if (!p) p = (void (*)(uint32_t, uint32_t, uint32_t))gl_host_proc("glTexBufferEXT");
+    if (!p) p = (void (*)(uint32_t, uint32_t, uint32_t))gl_host_proc("glTexBufferOES");
+    uint32_t tgt = AU(0), ifmt = AU(1), buf = AU(2);
+    es_ensure_tex_buffer(buf);
+    if (p) p(tgt, ifmt, buf);
+    RETV();
+}
+
+static void es_glTexBufferRange(CPU *c)
+{
+    if (!w64_gles) DESKTOP("glTexBufferRange");
+    static void (*p)(uint32_t, uint32_t, uint32_t, intptr_t, intptr_t);
+    if (!p) p = (void (*)(uint32_t, uint32_t, uint32_t, intptr_t, intptr_t))gl_host_proc("glTexBufferRange");
+    if (!p) p = (void (*)(uint32_t, uint32_t, uint32_t, intptr_t, intptr_t))gl_host_proc("glTexBufferRangeEXT");
+    if (!p) p = (void (*)(uint32_t, uint32_t, uint32_t, intptr_t, intptr_t))gl_host_proc("glTexBufferRangeOES");
+    uint32_t tgt = AU(0), ifmt = AU(1), buf = AU(2);
+    es_ensure_tex_buffer(buf);
+    if (p) p(tgt, ifmt, buf, (intptr_t)A(3), (intptr_t)A(4));
+    RETV();
+}
+
 static const w64_export_t es_exports[] = {
     { "OPENGL32.dll", "glBindFramebuffer", es_glBindFramebuffer },
     { "OPENGL32.dll", "glGetUniformLocation", es_glGetUniformLocation },
@@ -633,6 +680,13 @@ static const w64_export_t es_exports[] = {
     { "OPENGL32.dll", "glTexStorage3D", es_glTexStorage3D },
     { "OPENGL32.dll", "glTexStorage2D", es_glTexStorage2D },
     { "OPENGL32.dll", "glBlitFramebuffer", es_glBlitFramebuffer },
+    { "OPENGL32.dll", "glTexBuffer", es_glTexBuffer },
+    { "OPENGL32.dll", "glTexBufferARB", es_glTexBuffer },
+    { "OPENGL32.dll", "glTexBufferEXT", es_glTexBuffer },
+    { "OPENGL32.dll", "glTexBufferOES", es_glTexBuffer },
+    { "OPENGL32.dll", "glTexBufferRange", es_glTexBufferRange },
+    { "OPENGL32.dll", "glTexBufferRangeEXT", es_glTexBufferRange },
+    { "OPENGL32.dll", "glTexBufferRangeOES", es_glTexBufferRange },
     { 0 }
 };
 
