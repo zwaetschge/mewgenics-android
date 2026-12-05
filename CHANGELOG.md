@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.1 — 2026-12-05
+- **Mali `glTexBuffer` fix (Issues #3 & #7, credit: `LukeValen`):**
+  - OpenGL ES 3.2 on ARM Mali strictly rejects `glTexBuffer` / `glTexBufferRange` with
+    `GL_INVALID_OPERATION` when passed a bare `glGenBuffers()` handle that has never been bound
+    with `glBindBuffer(GL_TEXTURE_BUFFER, buf)` yet (desktop GL accepts it).
+  - `runtime/src/gl_es.c` now intercepts `glTexBuffer{,ARB,EXT,OES}` and
+    `glTexBufferRange{,EXT,OES}` and materializes any unbound buffer object via `glBindBuffer`
+    first, restoring full texture-buffer rendering on Mali GPUs alongside the `0.2.4` shader fixes.
+- **Full English + German Launcher Localization (Issue #7):**
+  - Added Android string resources in English (default, `res/values/strings.xml`) and German
+    (`res/values-de/strings.xml`) across `Launcher`, `GameImporter`, and `SaveManager` so the app
+    automatically matches the device language.
+  - Added a one-tap **Clear JIT cache** button in the Lazy JIT launcher.
+
 ## 0.3.0 — 2026-12-04
 - **Clean-Room On-Device Cranelift ARM64 Lazy JIT (`--lazy` / `W64_LAZY_JIT=1`):**
   - Added a clean-room Rust `jit/` crate (`iced-x86 1.22` + `cranelift-codegen 0.138`) that decodes

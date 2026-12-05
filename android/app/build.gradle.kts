@@ -9,8 +9,8 @@ android {
         applicationId = "ch.plum.mewgenics"
         minSdk = 29
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.3.0"
+        versionCode = 8
+        versionName = "0.3.1"
         ndk { abiFilters += "arm64-v8a" }
         val libMain = file("src/main/jniLibs/arm64-v8a/libmain.so")
         val isLazy = System.getenv("MEW_LAZY_JIT") == "1" ||

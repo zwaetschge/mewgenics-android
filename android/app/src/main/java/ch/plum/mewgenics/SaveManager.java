@@ -1,6 +1,7 @@
 package ch.plum.mewgenics;
 
 import android.content.ContentResolver;
+import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
@@ -67,36 +68,36 @@ final class SaveManager {
         return 0;
     }
 
-    static String slotSummary(File userDir, int slotIndex) {
+    static String slotSummary(Context ctx, File userDir, int slotIndex) {
         File f = slotFile(userDir, slotIndex);
-        if (!f.isFile() || f.length() == 0) return "Slot " + (slotIndex + 1) + ": leer";
+        if (!f.isFile() || f.length() == 0) return ctx.getString(R.string.save_slot_empty, slotIndex + 1);
         SimpleDateFormat fmt = new SimpleDateFormat("dd.MM. HH:mm", Locale.getDefault());
-        return String.format(Locale.ROOT, "Slot %d: %.0f KB (%s)", slotIndex + 1,
+        return ctx.getString(R.string.save_slot_info, slotIndex + 1,
                 Math.max(1.0, f.length() / 1024.0), fmt.format(new Date(f.lastModified())));
     }
 
-    static String allSlotsSummary(File userDir) {
+    static String allSlotsSummary(Context ctx, File userDir) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < SLOT_FILES.length; i++) {
             if (i > 0) sb.append("  ·  ");
-            sb.append(slotSummary(userDir, i));
+            sb.append(slotSummary(ctx, userDir, i));
         }
         return sb.toString();
     }
 
-    static Result importSave(ContentResolver cr, Uri srcUri, File userDir, int slotIndex) {
+    static Result importSave(Context ctx, ContentResolver cr, Uri srcUri, File userDir, int slotIndex) {
         File dir = savesDir(userDir);
         dir.mkdirs();
         File target = slotFile(userDir, slotIndex);
         File tmp = new File(dir, target.getName() + ".import_tmp");
         try {
             try (InputStream in = cr.openInputStream(srcUri)) {
-                if (in == null) return new Result(false, "Datei konnte nicht geöffnet werden.");
+                if (in == null) return new Result(false, ctx.getString(R.string.save_err_open));
                 byte[] hdr = new byte[16];
                 int hread = readFully(in, hdr);
                 byte[] magic = "SQLite format 3\0".getBytes(StandardCharsets.US_ASCII);
                 if (hread < 16 || !bytesEqual(hdr, magic)) {
-                    return new Result(false, "Ungültige Datei: Kein Mewgenics-Spielstand (SQLite-.sav erwartet).");
+                    return new Result(false, ctx.getString(R.string.save_err_not_sqlite));
                 }
                 try (OutputStream out = new FileOutputStream(tmp)) {
                     out.write(hdr, 0, hread);
@@ -113,17 +114,17 @@ final class SaveManager {
                 boolean hasCats = tableExists(db, "cats");
                 if (!hasProps && !hasCats) {
                     tmp.delete();
-                    return new Result(false, "SQLite-Datei enthält keine Mewgenics-Tabellen (properties/cats).");
+                    return new Result(false, ctx.getString(R.string.save_err_no_tables));
                 }
                 if (hasProps) {
                     db.execSQL("INSERT OR REPLACE INTO properties(key, data) VALUES('owner_steamid', ?)", new Object[] { STEAM_ID });
-                    alignNote = " (Steam-ID angepasst)";
+                    alignNote = ctx.getString(R.string.save_steamid_aligned);
                 }
                 // Force DELETE journal mode so no stray -wal/-shm sidecars remain
                 try (Cursor c = db.rawQuery("PRAGMA journal_mode=DELETE", null)) { c.moveToFirst(); }
             } catch (Exception e) {
                 tmp.delete();
-                return new Result(false, "Spielstand-Datenbank ungültig: " + e.getMessage());
+                return new Result(false, ctx.getString(R.string.save_err_db, e.getMessage()));
             }
 
             // Back up any existing save in this slot before replacing
@@ -147,30 +148,30 @@ final class SaveManager {
                 target.delete();
                 if (!tmp.renameTo(target)) {
                     tmp.delete();
-                    return new Result(false, "Konnte Ziel-Slot nicht überschreiben.");
+                    return new Result(false, ctx.getString(R.string.save_err_overwrite));
                 }
             }
-            return new Result(true, String.format(Locale.ROOT, "PC-Spielstand in Slot %d (%s) importiert%s!",
+            return new Result(true, ctx.getString(R.string.save_import_ok,
                     slotIndex + 1, target.getName(), alignNote));
         } catch (Exception e) {
             tmp.delete();
-            return new Result(false, "Spielstand-Import fehlgeschlagen: " + e.getMessage());
+            return new Result(false, ctx.getString(R.string.save_import_failed, e.getMessage()));
         }
     }
 
-    static Result exportSave(ContentResolver cr, File userDir, int slotIndex, Uri dstUri) {
+    static Result exportSave(Context ctx, ContentResolver cr, File userDir, int slotIndex, Uri dstUri) {
         File src = slotFile(userDir, slotIndex);
         if (!src.isFile() || src.length() == 0) {
-            return new Result(false, "Slot " + (slotIndex + 1) + " ist leer.");
+            return new Result(false, ctx.getString(R.string.status_slot_empty, slotIndex + 1));
         }
         try (InputStream in = new FileInputStream(src); OutputStream out = cr.openOutputStream(dstUri)) {
-            if (out == null) return new Result(false, "Zieldatei konnte nicht geschrieben werden.");
+            if (out == null) return new Result(false, ctx.getString(R.string.save_err_write));
             byte[] buf = new byte[65536];
             int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            return new Result(true, "Slot " + (slotIndex + 1) + " (" + src.getName() + ") exportiert!");
+            return new Result(true, ctx.getString(R.string.save_export_ok, slotIndex + 1, src.getName()));
         } catch (Exception e) {
-            return new Result(false, "Export fehlgeschlagen: " + e.getMessage());
+            return new Result(false, ctx.getString(R.string.save_export_failed, e.getMessage()));
         }
     }
 
