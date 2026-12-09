@@ -29,6 +29,7 @@ public class Launcher extends Activity {
     private static final int PICK_FOLDER = 1;
     private static final int PICK_SAVE_IMPORT = 2;
     private static final int PICK_SAVE_EXPORT = 3;
+    private static final int PICK_EXPORT_LOG = 4;
 
     static final String PREFS = "mewgenics";
     static final String PREF_FULL_RES = "full_res";          // legacy boolean
@@ -39,7 +40,7 @@ public class Launcher extends Activity {
 
     private TextView status, saveStatus;
     private ProgressBar bar;
-    private Button play, importBtn, clearJitBtn, importSaveBtn, exportSaveBtn;
+    private Button play, importBtn, clearJitBtn, importSaveBtn, exportSaveBtn, copyLogBtn, exportLogBtn;
     private GameImporter importer;
     private int pendingExportSlot = 0;
     private boolean gameLaunched = false;
@@ -196,6 +197,24 @@ public class Launcher extends Activity {
         touchHelp.setText(R.string.touch_help);
         col.addView(touchHelp);
 
+        // --- Diagnostics (Copy Log + Export Log for GitHub) ---
+        TextView diagHdr = sectionHeader(getString(R.string.hdr_diagnostics));
+        col.addView(diagHdr);
+
+        LinearLayout logRow = new LinearLayout(this);
+        logRow.setOrientation(LinearLayout.HORIZONTAL);
+        copyLogBtn = new Button(this);
+        copyLogBtn.setText(R.string.btn_copy_log);
+        copyLogBtn.setOnClickListener(v -> copyDiagnosticLog());
+        exportLogBtn = new Button(this);
+        exportLogBtn.setText(R.string.btn_export_log);
+        exportLogBtn.setOnClickListener(v -> exportDiagnosticLog());
+        logRow.addView(copyLogBtn);
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        elp.leftMargin = dp(8);
+        logRow.addView(exportLogBtn, elp);
+        col.addView(logRow);
+
         TextView help = new TextView(this);
         help.setTextColor(Color.rgb(150, 142, 165));
         help.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
@@ -303,6 +322,38 @@ public class Launcher extends Activity {
         startActivity(i);
     }
 
+    private String buildDiagnosticHeader() {
+        String abi = android.os.Build.SUPPORTED_ABIS.length > 0 ? android.os.Build.SUPPORTED_ABIS[0] : "?";
+        int mode = getRenderMode(getSharedPreferences(PREFS, MODE_PRIVATE));
+        String resLabel = mode == 0 ? "1280px Perf" : (mode == 2 ? "Full native" : "1920px Std");
+        return "=== Mewgenics Diagnostics ===\n"
+                + "App: " + BuildConfig.VERSION_NAME + " (versionCode=" + BuildConfig.VERSION_CODE
+                + ", mode=" + (BuildConfig.LAZY_JIT ? "Lazy JIT" : "AOT") + ")\n"
+                + "Device: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
+                + " (Android " + android.os.Build.VERSION.RELEASE + ", SDK " + android.os.Build.VERSION.SDK_INT + ", ABI " + abi + ")\n"
+                + "Render Resolution: " + resLabel + " | Renderer: OpenGL ES 3.x (SDL3)\n"
+                + "=============================\n";
+    }
+
+    private void copyDiagnosticLog() {
+        String header = buildDiagnosticHeader();
+        String body = LogExporter.readFilteredTail(new File(userDir(this), "runtime.log"), 100);
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Mewgenics log", header + body));
+        }
+        status.setText(R.string.status_log_copied);
+    }
+
+    private void exportDiagnosticLog() {
+        Intent i = LogExporter.createExportIntent("mewgenics");
+        try {
+            startActivityForResult(i, PICK_EXPORT_LOG);
+        } catch (Exception e) {
+            status.setText(getString(R.string.status_log_export_failed, String.valueOf(e.getMessage())));
+        }
+    }
+
     private void pickFolder() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         startActivityForResult(i, PICK_FOLDER);
@@ -364,6 +415,21 @@ public class Launcher extends Activity {
         super.onActivityResult(req, res, data);
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
+        if (req == PICK_EXPORT_LOG) {
+            final String hdr = buildDiagnosticHeader();
+            final File udir = userDir(this);
+            status.setText(R.string.status_log_exporting);
+            new Thread(() -> {
+                try {
+                    String content = LogExporter.buildFullExport(hdr, udir, "runtime.log");
+                    long n = LogExporter.writeToUri(getContentResolver(), uri, content);
+                    ui.post(() -> status.setText(getString(R.string.status_log_exported, Math.max(1L, (n + 1023L) / 1024L))));
+                } catch (Exception e) {
+                    ui.post(() -> status.setText(getString(R.string.status_log_export_failed, String.valueOf(e.getMessage()))));
+                }
+            }, "log-export").start();
+            return;
+        }
         if (req == PICK_SAVE_IMPORT) {
             askImportSlotAndRun(uri);
             return;

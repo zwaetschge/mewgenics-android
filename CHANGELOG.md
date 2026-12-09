@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.2 — 2026-12-09
+- **Mali-G57 / Valhall `glTexBuffer` regression fix & Steam `1.1` shader hardening:**
+  - `runtime/src/gl_es.c`: `glTexBuffer{,ARB,EXT,OES}` and `glTexBufferRange{,EXT,OES}` now execute
+    directly first (matching `v0.3.0` behavior on drivers such as Mali-G57 MC2 where pre-binding
+    `GL_TEXTURE_BUFFER` could corrupt `bitmap_atlas_info`); only if the driver rejects an unbound
+    handle with `GL_INVALID_OPERATION` (`0x502`) and `!glIsBuffer(buf)` is the buffer materialized
+    via `GL_ARRAY_BUFFER` (`0x8892`) and retried once with diagnostic logging.
+  - `runtime/src/glsl_xlate.cpp`: Generalized `rewrite_for_mali()` to split **all** `mat2x4`
+    inter-stage varyings (in any `struct` or standalone `in`/`out`) into plain `vec4` pairs and log
+    a warning if any `mat2x4` varying remains in emitted ESSL — protecting against Steam `1.1`+
+    shader changes on ARM Mali Valhall GPUs.
+- **1-Tap Export Log (GitHub) via Android SAF:**
+  - Added **Export Log (GitHub)** / **Log für GitHub exportieren** (`ACTION_CREATE_DOCUMENT`) with
+    a diagnostic header (APK/mode, device/ABI, render resolution, active GLES renderer) and
+    teardown-spam filtering, localized in English and German.
+
 ## 0.3.1 — 2026-12-05
 - **Mali `glTexBuffer` fix (Issues #3 & #7, credit: `LukeValen`):**
   - OpenGL ES 3.2 on ARM Mali strictly rejects `glTexBuffer` / `glTexBufferRange` with
