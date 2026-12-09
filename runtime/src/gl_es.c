@@ -606,24 +606,29 @@ static void es_glCopyTexSubImage2D(CPU *c)
 }
 
 /*
- * Mali (and strict GLES 3.2 drivers) reject glTexBuffer/glTexBufferRange with
- * GL_INVALID_OPERATION when given a bare glGenBuffers() name that has never been
- * bound with glBindBuffer() yet; desktop GL accepts it. Materialize the buffer
- * object first if glIsBuffer(buf) is false (credit: LukeValen).
+ * Mali (and strict GLES 3.2 drivers) can reject glTexBuffer/glTexBufferRange with
+ * GL_INVALID_OPERATION (0x502) when given a bare glGenBuffers() name that has never
+ * been bound with glBindBuffer() yet; desktop GL accepts it.
+ *
+ * Try the direct call first (100% identical to v0.3.0 for drivers such as Mali-G57
+ * that already accept it or rely on untouched GL_TEXTURE_BUFFER state). Only if the
+ * call fails with GL_INVALID_OPERATION and glIsBuffer(buf) is false, materialize buf
+ * via GL_ARRAY_BUFFER (avoiding GL_TEXTURE_BUFFER_BINDING / 0x8C2A quirks) and retry
+ * once, logging the result for diagnostics.
  */
-static void es_ensure_tex_buffer(uint32_t buf)
+static int es_materialize_tex_buffer(uint32_t buf)
 {
-    if (!buf) return;
+    if (!buf) return 0;
     HOST(is_buf, "glIsBuffer", uint8_t (*)(uint32_t));
     HOST(bind_buf, "glBindBuffer", void (*)(uint32_t, uint32_t));
     HOST(get_int, "glGetIntegerv", void (*)(uint32_t, int32_t *));
-    if (!is_buf || !bind_buf || !get_int) return;
-    if (!is_buf(buf)) {
-        int32_t old = 0;
-        get_int(0x8C2A /* GL_TEXTURE_BUFFER_BINDING */, &old);
-        bind_buf(0x8C2A /* GL_TEXTURE_BUFFER */, buf);
-        bind_buf(0x8C2A /* GL_TEXTURE_BUFFER */, (uint32_t)old);
-    }
+    if (!is_buf || !bind_buf || !get_int) return 0;
+    if (is_buf(buf)) return 0;
+    int32_t old = 0;
+    get_int(0x8894 /* GL_ARRAY_BUFFER_BINDING */, &old);
+    bind_buf(0x8892 /* GL_ARRAY_BUFFER */, buf);
+    bind_buf(0x8892 /* GL_ARRAY_BUFFER */, (uint32_t)old);
+    return 1;
 }
 
 static void es_glTexBuffer(CPU *c)
@@ -634,8 +639,25 @@ static void es_glTexBuffer(CPU *c)
     if (!p) p = (void (*)(uint32_t, uint32_t, uint32_t))gl_host_proc("glTexBufferEXT");
     if (!p) p = (void (*)(uint32_t, uint32_t, uint32_t))gl_host_proc("glTexBufferOES");
     uint32_t tgt = AU(0), ifmt = AU(1), buf = AU(2);
-    es_ensure_tex_buffer(buf);
-    if (p) p(tgt, ifmt, buf);
+    if (p) {
+        HOST(ge, "glGetError", uint32_t (*)(void));
+        if (ge) while (ge() != 0) {}
+        p(tgt, ifmt, buf);
+        uint32_t err = ge ? ge() : 0;
+        static int logged = 0;
+        if (err == 0x502 /* GL_INVALID_OPERATION */ && es_materialize_tex_buffer(buf)) {
+            p(tgt, ifmt, buf);
+            uint32_t err2 = ge ? ge() : 0;
+            if (logged < 8) {
+                w64_log("[gl-es] glTexBuffer(tgt=%#x, ifmt=%#x, buf=%u): 0x502 -> materialized via GL_ARRAY_BUFFER, retry err=%#x",
+                        tgt, ifmt, buf, err2);
+                logged++;
+            }
+        } else if (logged < 4 || (err && logged < 12)) {
+            w64_log("[gl-es] glTexBuffer(tgt=%#x, ifmt=%#x, buf=%u) -> err=%#x", tgt, ifmt, buf, err);
+            logged++;
+        }
+    }
     RETV();
 }
 
@@ -647,8 +669,27 @@ static void es_glTexBufferRange(CPU *c)
     if (!p) p = (void (*)(uint32_t, uint32_t, uint32_t, intptr_t, intptr_t))gl_host_proc("glTexBufferRangeEXT");
     if (!p) p = (void (*)(uint32_t, uint32_t, uint32_t, intptr_t, intptr_t))gl_host_proc("glTexBufferRangeOES");
     uint32_t tgt = AU(0), ifmt = AU(1), buf = AU(2);
-    es_ensure_tex_buffer(buf);
-    if (p) p(tgt, ifmt, buf, (intptr_t)A(3), (intptr_t)A(4));
+    intptr_t off = (intptr_t)A(3), sz = (intptr_t)A(4);
+    if (p) {
+        HOST(ge, "glGetError", uint32_t (*)(void));
+        if (ge) while (ge() != 0) {}
+        p(tgt, ifmt, buf, off, sz);
+        uint32_t err = ge ? ge() : 0;
+        static int logged = 0;
+        if (err == 0x502 /* GL_INVALID_OPERATION */ && es_materialize_tex_buffer(buf)) {
+            p(tgt, ifmt, buf, off, sz);
+            uint32_t err2 = ge ? ge() : 0;
+            if (logged < 8) {
+                w64_log("[gl-es] glTexBufferRange(tgt=%#x, ifmt=%#x, buf=%u, off=%ld, sz=%ld): 0x502 -> materialized via GL_ARRAY_BUFFER, retry err=%#x",
+                        tgt, ifmt, buf, (long)off, (long)sz, err2);
+                logged++;
+            }
+        } else if (logged < 4 || (err && logged < 12)) {
+            w64_log("[gl-es] glTexBufferRange(tgt=%#x, ifmt=%#x, buf=%u, off=%ld, sz=%ld) -> err=%#x",
+                    tgt, ifmt, buf, (long)off, (long)sz, err);
+            logged++;
+        }
+    }
     RETV();
 }
 
