@@ -22,7 +22,8 @@ import org.libsdl.app.SDLActivity;
 
 /** Runs the recompiled game: SDL3 hosts the window, input and audio; libmain.so is the game. */
 public class MewActivity extends SDLActivity {
-    /** Longest side of the render surface for Performance / Standard presets. */
+    /** Longest side of the render surface for Ultra-Perf / Performance / Standard presets. */
+    static final int RENDER_LOW = 960;
     static final int RENDER_PERF = 1280;
     static final int RENDER_MAX = 1920;
 
@@ -81,8 +82,8 @@ public class MewActivity extends SDLActivity {
 
     private void applyRenderScale(int mode) {
         if (mSurface == null) return;
-        if (mode >= 2) return; // Native full resolution
-        int cap = (mode == 0) ? RENDER_PERF : RENDER_MAX;
+        if (mode == 2) return; // Native full resolution
+        int cap = (mode == 3) ? RENDER_LOW : ((mode == 0) ? RENDER_PERF : RENDER_MAX);
         DisplayMetrics dm = new DisplayMetrics();
         getWindowManager().getDefaultDisplay().getRealMetrics(dm);
         int w = Math.max(dm.widthPixels, dm.heightPixels), h = Math.min(dm.widthPixels, dm.heightPixels);

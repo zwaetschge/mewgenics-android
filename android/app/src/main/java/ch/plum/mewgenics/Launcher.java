@@ -33,7 +33,7 @@ public class Launcher extends Activity {
 
     static final String PREFS = "mewgenics";
     static final String PREF_FULL_RES = "full_res";          // legacy boolean
-    static final String PREF_RENDER_MODE = "render_mode";    // 0 = 1280p Perf, 1 = 1920p Std, 2 = Native
+    static final String PREF_RENDER_MODE = "render_mode";    // 3 = 960p Low, 0 = 1280p Perf, 1 = 1920p Std, 2 = Native
     static final String PREF_TOUCH_PILL = "touch_pill";      // floating R / M helper pill
     static final String PREF_PILL_X = "pill_x";
     static final String PREF_PILL_Y = "pill_y";
@@ -150,18 +150,21 @@ public class Launcher extends Activity {
         saveRow.addView(exportSaveBtn);
         col.addView(saveRow);
 
-        // --- Render Resolution (3-tier for Mali / mid-range smooth rain & battles) ---
+        // --- Render Resolution (4-tier: 960px Low for Adreno 610/Mali-G57 up to Native) ---
         TextView gfxHdr = sectionHeader(getString(R.string.hdr_render_res));
         col.addView(gfxHdr);
 
         RadioGroup resGroup = new RadioGroup(this);
         resGroup.setOrientation(LinearLayout.VERTICAL);
+        final int[] resModes = { 3, 0, 1, 2 };
         String[] resLabels = {
+            getString(R.string.res_low),
             getString(R.string.res_perf),
             getString(R.string.res_std),
             getString(R.string.res_full)
         };
         int curMode = getRenderMode(prefs);
+        int checkedId = 1000 + 1;
         for (int i = 0; i < resLabels.length; i++) {
             RadioButton rb = new RadioButton(this);
             rb.setId(1000 + i);
@@ -169,10 +172,12 @@ public class Launcher extends Activity {
             rb.setTextColor(Color.rgb(230, 230, 235));
             rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
             resGroup.addView(rb);
+            if (resModes[i] == curMode) checkedId = 1000 + i;
         }
-        resGroup.check(1000 + curMode);
+        resGroup.check(checkedId);
         resGroup.setOnCheckedChangeListener((g, id) -> {
-            int mode = Math.max(0, Math.min(2, id - 1000));
+            int idx = Math.max(0, Math.min(resModes.length - 1, id - 1000));
+            int mode = resModes[idx];
             prefs.edit().putInt(PREF_RENDER_MODE, mode).putBoolean(PREF_FULL_RES, mode == 2).apply();
         });
         col.addView(resGroup);
@@ -325,7 +330,8 @@ public class Launcher extends Activity {
     private String buildDiagnosticHeader() {
         String abi = android.os.Build.SUPPORTED_ABIS.length > 0 ? android.os.Build.SUPPORTED_ABIS[0] : "?";
         int mode = getRenderMode(getSharedPreferences(PREFS, MODE_PRIVATE));
-        String resLabel = mode == 0 ? "1280px Perf" : (mode == 2 ? "Full native" : "1920px Std");
+        String resLabel = mode == 3 ? "960px Low"
+                : (mode == 0 ? "1280px Perf" : (mode == 2 ? "Full native" : "1920px Std"));
         return "=== Mewgenics Diagnostics ===\n"
                 + "App: " + BuildConfig.VERSION_NAME + " (versionCode=" + BuildConfig.VERSION_CODE
                 + ", mode=" + (BuildConfig.LAZY_JIT ? "Lazy JIT" : "AOT") + ")\n"

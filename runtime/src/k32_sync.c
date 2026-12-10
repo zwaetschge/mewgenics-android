@@ -204,18 +204,55 @@ void w64_live_dump(void)
         w64_log("[live] %6lld MB %8lld blocks  caller %#llx", (long long)(g_live[idx[i]].bytes >> 20), (long long)g_live[idx[i]].count, (unsigned long long)g_live[idx[i]].ra);
     pthread_mutex_unlock(&g_live_mu);
 }
+/* Small-block FIFO quarantine ring (<= 4 KB, capped at 512 slots / 1 MB):
+ * Android's Scudo allocator aggressively recycles small freed chunks on the very next malloc of
+ * the same size class, unlike Windows LFH/Segment Heap which delays reuse. Keeping recently freed
+ * small blocks intact for a short FIFO window prevents use-after-free crashes in guest code that
+ * caches vector begin/end pointers across virtual callbacks which reallocate the vector. */
+#define QUAR_SLOTS     512
+#define QUAR_MAX_BLOCK 4096u
+#define QUAR_MAX_BYTES (1024u * 1024u)
+static struct { void *raw; size_t bytes; } g_quar[QUAR_SLOTS];
+static int g_quar_head, g_quar_cnt;
+static size_t g_quar_bytes;
+static pthread_mutex_t g_quar_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static void quar_free_small(void *raw, size_t bytes)
+{
+    void *evict[16];
+    int nev = 0;
+    pthread_mutex_lock(&g_quar_mu);
+    while (g_quar_cnt > 0 && (g_quar_cnt >= QUAR_SLOTS || g_quar_bytes + bytes > QUAR_MAX_BYTES)) {
+        void *old = g_quar[g_quar_head].raw;
+        g_quar_bytes -= g_quar[g_quar_head].bytes;
+        g_quar_head = (g_quar_head + 1) % QUAR_SLOTS;
+        g_quar_cnt--;
+        if (nev < 16) evict[nev++] = old;
+        else { pthread_mutex_unlock(&g_quar_mu); free(old); pthread_mutex_lock(&g_quar_mu); }
+    }
+    int tail = (g_quar_head + g_quar_cnt) % QUAR_SLOTS;
+    g_quar[tail].raw = raw;
+    g_quar[tail].bytes = bytes;
+    g_quar_cnt++;
+    g_quar_bytes += bytes;
+    pthread_mutex_unlock(&g_quar_mu);
+    for (int i = 0; i < nev; i++) free(evict[i]);
+}
+
 static void heap_free(void *q)
 {
     if (!q) return;
-    if (g_live_on > 0) { uint64_t ra; memcpy(&ra, (uint8_t *)q - 8, 8); if (ra) live_add(ra, -(int64_t)heap_size(q)); }
-    if (in_arena(q)) { size_t n = heap_size(q); arena_free((uint8_t *)q - HHDR, n + HHDR + HTAIL(n)); return; }
+    size_t n = heap_size(q);
+    if (g_live_on > 0) { uint64_t ra; memcpy(&ra, (uint8_t *)q - 8, 8); if (ra) live_add(ra, -(int64_t)n); }
+    if (in_arena(q)) { arena_free((uint8_t *)q - HHDR, n + HHDR + HTAIL(n)); return; }
+    if (n <= QUAR_MAX_BLOCK) { quar_free_small((uint8_t *)q - HHDR, n + HHDR + HTAIL(n)); return; }
     free((uint8_t *)q - HHDR);
 }
 static void *heap_realloc(void *q, size_t n, int zero)
 {
     if (!q) return heap_alloc(n, zero);
     size_t old = heap_size(q);
-    if (in_arena(q) || (n >= BIG_MIN && arena_on())) {
+    if (in_arena(q) || (n >= BIG_MIN && arena_on()) || (old <= QUAR_MAX_BLOCK && n > old)) {
         uint8_t *nq = heap_alloc(n, zero);
         if (!nq) return NULL;
         memcpy(nq - 8, (uint8_t *)q - 8, 8);                    /* keep the caller tag */

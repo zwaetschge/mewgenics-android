@@ -15,6 +15,7 @@
     <string name="hdr_render_res">Render resolution</string>
     <string name="hdr_touch">Touch controls</string>
 
+    <string name="res_low">Ultra-Performance (max. 960 px width – best FPS on entry-level GPUs)</string>
     <string name="res_perf">Performance (max. 1280 px width – smoother during rain &amp; large battles)</string>
     <string name="res_std">Standard (max. 1920 px width – good balance of sharpness &amp; speed)</string>
     <string name="res_full">Full display resolution (sharpest, needs more GPU power)</string>

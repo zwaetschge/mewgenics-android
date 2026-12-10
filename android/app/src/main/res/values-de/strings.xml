@@ -15,6 +15,7 @@
     <string name="hdr_render_res">Render-Auflösung</string>
     <string name="hdr_touch">Touch-Steuerung</string>
 
+    <string name="res_low">Ultra-Leistung (max. 960 px Breite – höchste FPS auf Einsteiger-GPUs)</string>
     <string name="res_perf">Leistung (max. 1280 px Breite – flüssiger bei Regen &amp; großen Kämpfen)</string>
     <string name="res_std">Standard (max. 1920 px Breite – guter Mix aus Schärfe &amp; Tempo)</string>
     <string name="res_full">Volle Bildschirmauflösung (am schärfsten, braucht mehr GPU-Leistung)</string>
