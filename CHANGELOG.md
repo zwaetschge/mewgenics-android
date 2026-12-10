@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.6 — 2026-12-10
+- **Mali-G52/G57 Per-Texture-Unit TBO Tracking Fix (Issue #9):**
+  - `runtime/src/gl_es.c`: Tracked `glActiveTexture` (`GL_TEXTURE0..31`) and replaced the single global `g_bound_tbo_tex` scalar with a per-unit `g_bound_tbo_tex[32]` array.
+  - Fixes a `v0.3.5` regression where `es_glBufferData(GL_TEXTURE_BUFFER, ...)` restored a TBO handle from a *different* texture unit onto the currently active texture unit, causing intermittent screen glitches and lighting shifts during gameplay on Mali-G52.
+  - Also records TBO links before the `texbuf_is_seen` fast-path return in `es_glTexBuffer` so re-bound TBO buffers stay tracked with zero `glGetError()` overhead.
+
 ## 0.3.2 — 2026-12-09
 - **Mali-G57 / Valhall `glTexBuffer` regression fix & Steam `1.1` shader hardening:**
   - `runtime/src/gl_es.c`: `glTexBuffer{,ARB,EXT,OES}` and `glTexBufferRange{,EXT,OES}` now execute

@@ -628,10 +628,12 @@ typedef struct {
     uint32_t buf;
 } tbo_link_t;
 #define TBO_LINK_MAX 16
+#define TBO_TEX_UNITS 32
 static tbo_link_t g_tbo_links[TBO_LINK_MAX];
 static int g_tbo_link_count;
 static uint32_t g_bound_tbo_buf;
-static uint32_t g_bound_tbo_tex;
+static uint32_t g_active_tex_unit;
+static uint32_t g_bound_tbo_tex[TBO_TEX_UNITS];
 
 static inline int texbuf_is_seen(uint32_t buf)
 {
@@ -685,12 +687,24 @@ static void es_glBindBuffer(CPU *c)
     RETV();
 }
 
+static void es_glActiveTexture(CPU *c)
+{
+    if (!w64_gles) DESKTOP("glActiveTexture");
+    HOST(p, "glActiveTexture", void (*)(uint32_t));
+    uint32_t unit = AU(0);
+    if (unit >= 0x84C0u /* GL_TEXTURE0 */ && unit < 0x84C0u + TBO_TEX_UNITS)
+        g_active_tex_unit = unit - 0x84C0u;
+    if (p) p(unit);
+    RETV();
+}
+
 static void es_glBindTexture(CPU *c)
 {
     if (!w64_gles) DESKTOP("glBindTexture");
     HOST(p, "glBindTexture", void (*)(uint32_t, uint32_t));
     uint32_t tgt = AU(0), tex = AU(1);
-    if (tgt == 0x8C2A /* GL_TEXTURE_BUFFER */) g_bound_tbo_tex = tex;
+    if (tgt == 0x8C2A /* GL_TEXTURE_BUFFER */ && g_active_tex_unit < TBO_TEX_UNITS)
+        g_bound_tbo_tex[g_active_tex_unit] = tex;
     if (p) p(tgt, tex);
     RETV();
 }
@@ -704,7 +718,9 @@ static void es_glDeleteTextures(CPU *c)
         for (int32_t i = 0; i < n; i++) {
             uint32_t t = texs[i];
             if (!t) continue;
-            if (g_bound_tbo_tex == t) g_bound_tbo_tex = 0;
+            for (uint32_t u = 0; u < TBO_TEX_UNITS; u++) {
+                if (g_bound_tbo_tex[u] == t) g_bound_tbo_tex[u] = 0;
+            }
             for (int j = 0; j < g_tbo_link_count; ) {
                 if (g_tbo_links[j].tex == t)
                     g_tbo_links[j] = g_tbo_links[--g_tbo_link_count];
@@ -785,13 +801,7 @@ static void es_glBufferData(CPU *c)
     void (*tb)(uint32_t, uint32_t, uint32_t) = resolve_glTexBuffer();
     HOST(bt, "glBindTexture", void (*)(uint32_t, uint32_t));
     if (!tb || !bt) RETV();
-    uint32_t prev_tex = g_bound_tbo_tex;
-    if (!prev_tex) {
-        HOST(gi, "glGetIntegerv", void (*)(uint32_t, int32_t *));
-        int32_t t = 0;
-        if (gi) gi(0x8C2C /* GL_TEXTURE_BINDING_BUFFER */, &t);
-        prev_tex = (uint32_t)t;
-    }
+    uint32_t prev_tex = (g_active_tex_unit < TBO_TEX_UNITS) ? g_bound_tbo_tex[g_active_tex_unit] : 0;
     static int reattach_logged = 0;
     HOST(ge, "glGetError", uint32_t (*)(void));
     for (int i = 0; i < g_tbo_link_count; i++) {
@@ -802,8 +812,9 @@ static void es_glBufferData(CPU *c)
         if (reattach_logged < 8) {
             uint32_t err = ge ? ge() : 0;
             if (err == 0) texbuf_mark_seen(g_tbo_links[i].buf);
-            w64_log("[gl-es] glBufferData(TBO buf=%u, sz=%ld) -> re-attached tex=%u ifmt=%#x err=%#x",
-                    g_tbo_links[i].buf, (long)size, g_tbo_links[i].tex, g_tbo_links[i].ifmt, err);
+            w64_log("[gl-es] glBufferData(TBO buf=%u, sz=%ld) -> re-attached tex=%u ifmt=%#x unit=%u prev=%u err=%#x",
+                    g_tbo_links[i].buf, (long)size, g_tbo_links[i].tex, g_tbo_links[i].ifmt,
+                    g_active_tex_unit, prev_tex, err);
             reattach_logged++;
         }
         if (g_tbo_links[i].tex != prev_tex) bt(0x8C2A, prev_tex);
@@ -817,11 +828,7 @@ static void es_glTexBuffer(CPU *c)
     void (*p)(uint32_t, uint32_t, uint32_t) = resolve_glTexBuffer();
     uint32_t tgt = AU(0), ifmt = AU(1), buf = AU(2);
     if (p) {
-        if (texbuf_is_seen(buf)) {
-            p(tgt, ifmt, buf);
-            RETV();
-        }
-        uint32_t cur_tex = g_bound_tbo_tex;
+        uint32_t cur_tex = (g_active_tex_unit < TBO_TEX_UNITS) ? g_bound_tbo_tex[g_active_tex_unit] : 0;
         if (!cur_tex) {
             HOST(gi, "glGetIntegerv", void (*)(uint32_t, int32_t *));
             int32_t t = 0;
@@ -829,6 +836,10 @@ static void es_glTexBuffer(CPU *c)
             cur_tex = (uint32_t)t;
         }
         tbo_link_record(cur_tex, ifmt, buf);
+        if (texbuf_is_seen(buf)) {
+            p(tgt, ifmt, buf);
+            RETV();
+        }
         HOST(ge, "glGetError", uint32_t (*)(void));
         if (ge) while (ge() != 0) {}
         p(tgt, ifmt, buf);
@@ -931,6 +942,8 @@ static const w64_export_t es_exports[] = {
     { "OPENGL32.dll", "glBindBufferARB", es_glBindBuffer },
     { "OPENGL32.dll", "glBufferData", es_glBufferData },
     { "OPENGL32.dll", "glBufferDataARB", es_glBufferData },
+    { "OPENGL32.dll", "glActiveTexture", es_glActiveTexture },
+    { "OPENGL32.dll", "glActiveTextureARB", es_glActiveTexture },
     { "OPENGL32.dll", "glBindTexture", es_glBindTexture },
     { "OPENGL32.dll", "glDeleteTextures", es_glDeleteTextures },
     { "OPENGL32.dll", "glDeleteBuffers", es_glDeleteBuffers },
