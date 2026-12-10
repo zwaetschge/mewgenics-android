@@ -610,12 +610,43 @@ static void es_glCopyTexSubImage2D(CPU *c)
  * GL_INVALID_OPERATION (0x502) when given a bare glGenBuffers() name that has never
  * been bound with glBindBuffer() yet; desktop GL accepts it.
  *
- * Try the direct call first (100% identical to v0.3.0 for drivers such as Mali-G57
- * that already accept it or rely on untouched GL_TEXTURE_BUFFER state). Only if the
- * call fails with GL_INVALID_OPERATION and glIsBuffer(buf) is false, materialize buf
- * via GL_ARRAY_BUFFER (avoiding GL_TEXTURE_BUFFER_BINDING / 0x8C2A quirks) and retry
- * once, logging the result for diagnostics.
+ * IMPORTANT (Issue #10): Calling glGetError() on every glTexBuffer/glTexBufferRange
+ * forces a synchronous CPU/GPU pipeline flush on mobile tile GPUs (Adreno 650 drops
+ * to ~8 fps in the house and during action turns). Cache validated buffer IDs in an
+ * O(1) bitset (cleared on glDeleteBuffers) so steady-state calls take a single bit
+ * test and invoke glTexBuffer{,Range} directly with ZERO glGetError() overhead.
  */
+#define TEXBUF_SEEN_MAX 65536u
+static uint64_t g_texbuf_seen[TEXBUF_SEEN_MAX / 64u];
+
+static inline int texbuf_is_seen(uint32_t buf)
+{
+    return buf == 0 || (buf < TEXBUF_SEEN_MAX && ((g_texbuf_seen[buf >> 6] >> (buf & 63u)) & 1ull));
+}
+
+static inline void texbuf_mark_seen(uint32_t buf)
+{
+    if (buf > 0 && buf < TEXBUF_SEEN_MAX)
+        g_texbuf_seen[buf >> 6] |= (1ull << (buf & 63u));
+}
+
+static void es_glDeleteBuffers(CPU *c)
+{
+    if (!w64_gles) DESKTOP("glDeleteBuffers");
+    int32_t n = (int32_t)A(0);
+    const uint32_t *bufs = (const uint32_t *)(uintptr_t)A(1);
+    if (n > 0 && bufs) {
+        for (int32_t i = 0; i < n; i++) {
+            uint32_t b = bufs[i];
+            if (b > 0 && b < TEXBUF_SEEN_MAX)
+                g_texbuf_seen[b >> 6] &= ~(1ull << (b & 63u));
+        }
+    }
+    HOST(p, "glDeleteBuffers", void (*)(int32_t, const uint32_t *));
+    if (p) p(n, bufs);
+    RETV();
+}
+
 static int es_materialize_tex_buffer(uint32_t buf)
 {
     if (!buf) return 0;
@@ -640,6 +671,10 @@ static void es_glTexBuffer(CPU *c)
     if (!p) p = (void (*)(uint32_t, uint32_t, uint32_t))gl_host_proc("glTexBufferOES");
     uint32_t tgt = AU(0), ifmt = AU(1), buf = AU(2);
     if (p) {
+        if (texbuf_is_seen(buf)) {
+            p(tgt, ifmt, buf);
+            RETV();
+        }
         HOST(ge, "glGetError", uint32_t (*)(void));
         if (ge) while (ge() != 0) {}
         p(tgt, ifmt, buf);
@@ -648,14 +683,18 @@ static void es_glTexBuffer(CPU *c)
         if (err == 0x502 /* GL_INVALID_OPERATION */ && es_materialize_tex_buffer(buf)) {
             p(tgt, ifmt, buf);
             uint32_t err2 = ge ? ge() : 0;
+            if (err2 == 0) texbuf_mark_seen(buf);
             if (logged < 8) {
                 w64_log("[gl-es] glTexBuffer(tgt=%#x, ifmt=%#x, buf=%u): 0x502 -> materialized via GL_ARRAY_BUFFER, retry err=%#x",
                         tgt, ifmt, buf, err2);
                 logged++;
             }
-        } else if (logged < 4 || (err && logged < 12)) {
-            w64_log("[gl-es] glTexBuffer(tgt=%#x, ifmt=%#x, buf=%u) -> err=%#x", tgt, ifmt, buf, err);
-            logged++;
+        } else {
+            if (err == 0) texbuf_mark_seen(buf);
+            if (logged < 4 || (err && logged < 12)) {
+                w64_log("[gl-es] glTexBuffer(tgt=%#x, ifmt=%#x, buf=%u) -> err=%#x", tgt, ifmt, buf, err);
+                logged++;
+            }
         }
     }
     RETV();
@@ -671,6 +710,10 @@ static void es_glTexBufferRange(CPU *c)
     uint32_t tgt = AU(0), ifmt = AU(1), buf = AU(2);
     intptr_t off = (intptr_t)A(3), sz = (intptr_t)A(4);
     if (p) {
+        if (texbuf_is_seen(buf)) {
+            p(tgt, ifmt, buf, off, sz);
+            RETV();
+        }
         HOST(ge, "glGetError", uint32_t (*)(void));
         if (ge) while (ge() != 0) {}
         p(tgt, ifmt, buf, off, sz);
@@ -679,15 +722,19 @@ static void es_glTexBufferRange(CPU *c)
         if (err == 0x502 /* GL_INVALID_OPERATION */ && es_materialize_tex_buffer(buf)) {
             p(tgt, ifmt, buf, off, sz);
             uint32_t err2 = ge ? ge() : 0;
+            if (err2 == 0) texbuf_mark_seen(buf);
             if (logged < 8) {
                 w64_log("[gl-es] glTexBufferRange(tgt=%#x, ifmt=%#x, buf=%u, off=%ld, sz=%ld): 0x502 -> materialized via GL_ARRAY_BUFFER, retry err=%#x",
                         tgt, ifmt, buf, (long)off, (long)sz, err2);
                 logged++;
             }
-        } else if (logged < 4 || (err && logged < 12)) {
-            w64_log("[gl-es] glTexBufferRange(tgt=%#x, ifmt=%#x, buf=%u, off=%ld, sz=%ld) -> err=%#x",
-                    tgt, ifmt, buf, (long)off, (long)sz, err);
-            logged++;
+        } else {
+            if (err == 0) texbuf_mark_seen(buf);
+            if (logged < 4 || (err && logged < 12)) {
+                w64_log("[gl-es] glTexBufferRange(tgt=%#x, ifmt=%#x, buf=%u, off=%ld, sz=%ld) -> err=%#x",
+                        tgt, ifmt, buf, (long)off, (long)sz, err);
+                logged++;
+            }
         }
     }
     RETV();
@@ -721,6 +768,7 @@ static const w64_export_t es_exports[] = {
     { "OPENGL32.dll", "glTexStorage3D", es_glTexStorage3D },
     { "OPENGL32.dll", "glTexStorage2D", es_glTexStorage2D },
     { "OPENGL32.dll", "glBlitFramebuffer", es_glBlitFramebuffer },
+    { "OPENGL32.dll", "glDeleteBuffers", es_glDeleteBuffers },
     { "OPENGL32.dll", "glTexBuffer", es_glTexBuffer },
     { "OPENGL32.dll", "glTexBufferARB", es_glTexBuffer },
     { "OPENGL32.dll", "glTexBufferEXT", es_glTexBuffer },
