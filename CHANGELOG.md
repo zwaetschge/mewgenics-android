@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.7 — 2026-12-10
+- **Qualcomm Adreno Battle-Turn TBO Stall Fix (Issue #12):**
+  - `runtime/src/gl_es.c`: Restricted the `v0.3.5`/`v0.3.6` `glBufferData(GL_TEXTURE_BUFFER, ...)` → `glTexBuffer` re-attach workaround strictly to ARM Mali GPUs (or drivers that reject initial `glTexBuffer` with `0x501`/`0x502`).
+  - On Qualcomm Adreno (e.g. Adreno 840 / Snapdragon 8 Elite, Adreno 7xx/6xx), `glBufferData` on `GL_TEXTURE_BUFFER` now passes straight through without invalidating the TBO descriptor or triggering driver flushes on every turn-overlay update, while preserving 100% of the Mali-G52/G57 fix (#9).
+
 ## 0.3.6 — 2026-12-10
 - **Mali-G52/G57 Per-Texture-Unit TBO Tracking Fix (Issue #9):**
   - `runtime/src/gl_es.c`: Tracked `glActiveTexture` (`GL_TEXTURE0..31`) and replaced the single global `g_bound_tbo_tex` scalar with a per-unit `g_bound_tbo_tex[32]` array.

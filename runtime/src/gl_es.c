@@ -634,6 +634,16 @@ static int g_tbo_link_count;
 static uint32_t g_bound_tbo_buf;
 static uint32_t g_active_tex_unit;
 static uint32_t g_bound_tbo_tex[TBO_TEX_UNITS];
+static int g_tbo_reattach_needed = -1; /* 1 on ARM Mali or after glTexBuffer 0x501/0x502, 0 on Adreno */
+
+static int es_needs_tbo_reattach(void)
+{
+    if (g_tbo_reattach_needed >= 0) return g_tbo_reattach_needed;
+    HOST(gs, "glGetString", const char *(*)(uint32_t));
+    const char *r = gs ? gs(0x1F01 /* GL_RENDERER */) : NULL;
+    g_tbo_reattach_needed = (r && (strstr(r, "Mali") || strstr(r, "MALI") || strstr(r, "mali"))) ? 1 : 0;
+    return g_tbo_reattach_needed;
+}
 
 static inline int texbuf_is_seen(uint32_t buf)
 {
@@ -796,7 +806,8 @@ static void es_glBufferData(CPU *c)
     intptr_t size = (intptr_t)A(1);
     const void *data = AP(2);
     if (p) p(tgt, size, data, usage);
-    if (tgt != 0x8C2A /* GL_TEXTURE_BUFFER */ || !g_bound_tbo_buf || size <= 0 || g_tbo_link_count == 0)
+    if (tgt != 0x8C2A /* GL_TEXTURE_BUFFER */ || !g_bound_tbo_buf || size <= 0 ||
+        g_tbo_link_count == 0 || !es_needs_tbo_reattach())
         RETV();
     void (*tb)(uint32_t, uint32_t, uint32_t) = resolve_glTexBuffer();
     HOST(bt, "glBindTexture", void (*)(uint32_t, uint32_t));
@@ -848,6 +859,7 @@ static void es_glTexBuffer(CPU *c)
         int32_t old_sz = -1;
         if ((err == 0x501 /* GL_INVALID_VALUE */ || err == 0x502 /* GL_INVALID_OPERATION */) &&
             es_prepare_tex_buffer(buf, &old_sz)) {
+            g_tbo_reattach_needed = 1;
             p(tgt, ifmt, buf);
             uint32_t err2 = ge ? ge() : 0;
             if (err2 == 0) texbuf_mark_seen(buf);
