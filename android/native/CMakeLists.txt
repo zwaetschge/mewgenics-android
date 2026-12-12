@@ -8,6 +8,9 @@ set(GEN_DIR "" CACHE PATH "generated recomp_*.c (AOT mode only)")
 set(GUEST_OPT "-O1" CACHE STRING "optimisation for generated code")
 set(MEW_JIT_LIB "${ROOT}/jit/target/aarch64-linux-android/release/libmewjit.a" CACHE FILEPATH "Cranelift ARM64 static library for Lazy JIT")
 
+# Apply to every shared library, including SDL3 in its own subdirectory.
+add_link_options("-Wl,-z,max-page-size=16384")
+
 # SDL3 (shared: SDLActivity loads libSDL3.so itself)
 set(SDL_SHARED ON CACHE BOOL "" FORCE)
 set(SDL_STATIC OFF CACHE BOOL "" FORCE)
@@ -72,5 +75,4 @@ target_link_libraries(main PRIVATE SDL3::SDL3-shared glslang glslang-default-res
 if(W64_LAZY_JIT)
   target_link_libraries(main PRIVATE "${MEW_JIT_LIB}" dl)
 endif()
-target_link_options(main PRIVATE "-Wl,-z,max-page-size=16384")
 set_target_properties(main PROPERTIES LINKER_LANGUAGE CXX)
